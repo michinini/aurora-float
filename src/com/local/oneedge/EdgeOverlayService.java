@@ -120,6 +120,7 @@ public final class EdgeOverlayService extends Service {
         super.onCreate();
         wm = (WindowManager) getSystemService(WINDOW_SERVICE);
         prefs = new Prefs(this);
+        UpdateCheckJob.schedule(this);
         serviceArgs = new Shizuku.UserServiceArgs(new ComponentName(getPackageName(), DisplayUserService.class.getName()))
                 .daemon(false)
                 .processNameSuffix("display")

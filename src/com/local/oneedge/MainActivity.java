@@ -49,6 +49,7 @@ import rikka.shizuku.Shizuku;
 public final class MainActivity extends Activity {
     private static final int REQ_SHIZUKU = 2001;
     private static final int REQ_UNKNOWN_SOURCES = 2002;
+    private static final int REQ_NOTIF = 2003;
     private static final Typeface TF_MEDIUM = Typeface.create("sans-serif-medium", Typeface.NORMAL);
     private static final Typeface TF_REG = Typeface.create("sans-serif", Typeface.NORMAL);
 
@@ -165,7 +166,22 @@ public final class MainActivity extends Activity {
             registerReceiver(installStatusRx, new IntentFilter(AppUpdater.BROADCAST_INSTALL_STATUS));
         }
         refreshStatus(false);
-        checkForUpdates(false);
+        UpdateCheckJob.schedule(this);
+        UpdateCheckJob.requestNotificationOnce(this, REQ_NOTIF);
+        boolean openUpd = getIntent() != null && getIntent().getBooleanExtra(UpdateCheckJob.EXTRA_OPEN_UPDATE, false);
+        if (openUpd) UpdateCheckJob.cancelNotification(this);
+        checkForUpdates(openUpd);
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        if (intent != null && intent.getBooleanExtra(UpdateCheckJob.EXTRA_OPEN_UPDATE, false)) {
+            UpdateCheckJob.cancelNotification(this);
+            if (availableUpdate != null) showUpdateDialog(availableUpdate);
+            else checkForUpdates(true);
+        }
     }
 
     @Override
@@ -640,6 +656,8 @@ public final class MainActivity extends Activity {
     }
 
     private void showUpdateDialog(AppUpdater.ReleaseInfo info) {
+        UpdateCheckJob.markNotified(this, info.tag);
+        UpdateCheckJob.cancelNotification(this);
         dismissUpdateDialog();
         Dialog dlg = new Dialog(this);
         dlg.requestWindowFeature(Window.FEATURE_NO_TITLE);
