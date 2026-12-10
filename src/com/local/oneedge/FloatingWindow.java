@@ -482,9 +482,9 @@ public final class FloatingWindow {
 
         // Slim bottom grip sits below the app surface so playback scrubbers remain untouched
         bottomGripView = new FrameLayout(ctx);
-        bottomGripView.setBackgroundColor(UiKit.HEADER_BG);
+        bottomGripView.setBackground(UiKit.windowGripBg());
         View gripDash = new View(ctx);
-        gripDash.setBackground(UiKit.roundRect(0x42D4DCE8, UiKit.dpf(ctx, 2)));
+        gripDash.setBackground(UiKit.roundRect(0x52E2E7F0, UiKit.dpf(ctx, 2)));
         FrameLayout.LayoutParams gdLp = new FrameLayout.LayoutParams(UiKit.dp(ctx, 32), UiKit.dp(ctx, 2.2f));
         gdLp.gravity = Gravity.CENTER;
         bottomGripView.addView(gripDash, gdLp);
@@ -516,7 +516,7 @@ public final class FloatingWindow {
         sizeChip.setTextColor(UiKit.TEXT);
         sizeChip.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, 11f);
         sizeChip.setPadding(UiKit.dp(ctx, 10), UiKit.dp(ctx, 4), UiKit.dp(ctx, 10), UiKit.dp(ctx, 4));
-        sizeChip.setBackground(UiKit.roundRectStroke(0xE6141820, UiKit.dpf(ctx, 12), UiKit.dp(ctx, 1), UiKit.AURORA));
+        sizeChip.setBackground(UiKit.glassDock(ctx, 13));
         sizeChip.setVisibility(View.GONE);
         FrameLayout.LayoutParams chipLp = new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT);
@@ -658,7 +658,7 @@ public final class FloatingWindow {
 
     private FrameLayout buildHeader() {
         FrameLayout header = new FrameLayout(ctx);
-        header.setBackgroundColor(UiKit.HEADER_BG);
+        header.setBackground(UiKit.windowHeaderBg());
 
         int btnW = UiKit.dp(ctx, 27);
         int iconTint = 0xFFB9C2D0;
@@ -687,8 +687,8 @@ public final class FloatingWindow {
         header.addView(pillHandle, pillLp);
 
         // Dedicated collapse-to-bubble button
-        UiKit.GlyphView minBtn = new UiKit.GlyphView(ctx, UiKit.Glyph.MINIMIZE_PIP, 0xFFCDEEE9, 15.2f, true)
-                .withColors(0x00000000, UiKit.AURORA_SOFT, UiKit.AURORA);
+        UiKit.GlyphView minBtn = new UiKit.GlyphView(ctx, UiKit.Glyph.MINIMIZE_PIP, 0xFFE6EAF0, 15.2f, true)
+                .withColors(0x00000000, UiKit.ACCENT_SOFT, UiKit.ACCENT);
         minBtn.setOnClickListener(v -> minimizeToBubble());
         FrameLayout.LayoutParams minLp = new FrameLayout.LayoutParams(btnW, headerH);
         minLp.gravity = Gravity.END | Gravity.CENTER_VERTICAL;
@@ -719,7 +719,7 @@ public final class FloatingWindow {
                         startX = lp.x;
                         startY = lp.y;
                         dragging = false;
-                        pillHandle.setBackground(UiKit.roundRect(UiKit.AURORA, UiKit.dpf(ctx, 2.5f)));
+                        pillHandle.setBackground(UiKit.roundRect(0xFFFFFFFF, UiKit.dpf(ctx, 2.5f)));
                         return true;
                     case MotionEvent.ACTION_MOVE:
                         float dx = ev.getRawX() - downRawX;
@@ -763,7 +763,7 @@ public final class FloatingWindow {
         box.setOrientation(LinearLayout.VERTICAL);
         box.setGravity(Gravity.CENTER_HORIZONTAL);
         box.setPadding(UiKit.dp(ctx, 7), UiKit.dp(ctx, 4), UiKit.dp(ctx, 7), UiKit.dp(ctx, 5));
-        box.setBackground(UiKit.roundRectStroke(UiKit.POPOVER_BG, UiKit.dpf(ctx, 16), UiKit.dp(ctx, 1), UiKit.BORDER_DOCK));
+        box.setBackground(UiKit.glassDock(ctx, 18));
 
         LinearLayout iconRow = new LinearLayout(ctx);
         iconRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -778,8 +778,8 @@ public final class FloatingWindow {
         UiKit.GlyphView bMin = new UiKit.GlyphView(ctx, UiKit.Glyph.MINIMIZE_PIP, UiKit.TEXT, 16f, true);
         bMin.setOnClickListener(v -> minimizeToBubble());
 
-        UiKit.GlyphView bExp = new UiKit.GlyphView(ctx, UiKit.Glyph.EXPAND, UiKit.AURORA, 15.5f, true)
-                .withColors(0x00000000, UiKit.AURORA_SOFT, UiKit.AURORA);
+        UiKit.GlyphView bExp = new UiKit.GlyphView(ctx, UiKit.Glyph.EXPAND, UiKit.TEXT, 15.5f, true)
+                .withColors(0x00000000, UiKit.ACCENT_SOFT, UiKit.ACCENT);
         bExp.setOnClickListener(v -> expandToFullscreen());
 
         UiKit.GlyphView bClose = new UiKit.GlyphView(ctx, UiKit.Glyph.CLOSE, UiKit.DANGER, 15f, true)
@@ -857,8 +857,8 @@ public final class FloatingWindow {
     }
 
     private void styleRatioChip(TextView tv, boolean active) {
-        tv.setTextColor(active ? UiKit.AURORA : UiKit.TEXT_DIM);
-        tv.setBackground(active ? UiKit.roundRect(UiKit.AURORA_SOFT, UiKit.dpf(ctx, 9)) : null);
+        tv.setTextColor(active ? UiKit.TEXT : UiKit.TEXT_DIM);
+        tv.setBackground(active ? UiKit.glassDroplet(ctx, 9) : null);
     }
 
     /** Snaps the window body cleanly to wOverH while staying close to the user's current window size. */
@@ -917,7 +917,7 @@ public final class FloatingWindow {
         box.setOrientation(LinearLayout.HORIZONTAL);
         box.setGravity(Gravity.CENTER_VERTICAL);
         box.setPadding(UiKit.dp(ctx, 12), UiKit.dp(ctx, 5), UiKit.dp(ctx, 12), UiKit.dp(ctx, 5));
-        box.setBackground(UiKit.roundRectStroke(UiKit.POPOVER_BG, UiKit.dpf(ctx, 16), UiKit.dp(ctx, 1), UiKit.BORDER_DOCK));
+        box.setBackground(UiKit.glassDock(ctx, 18));
 
         TextView pct = new TextView(ctx);
         pct.setText("100%");
@@ -1207,7 +1207,7 @@ public final class FloatingWindow {
         if (dismissView != null) return;
         int dsz = UiKit.dp(ctx, 52);
         dismissView = new FrameLayout(ctx);
-        dismissView.setBackground(UiKit.roundRectStroke(0xD9151921, dsz * 0.5f, UiKit.dp(ctx, 1.2f), UiKit.BORDER_DOCK));
+        dismissView.setBackground(UiKit.glassDock(ctx, 26));
         dismissGlyph = new UiKit.GlyphView(ctx, UiKit.Glyph.CLOSE, UiKit.TEXT_DIM, 18f, false);
         dismissView.addView(dismissGlyph, new FrameLayout.LayoutParams(dsz, dsz));
 
@@ -1229,13 +1229,7 @@ public final class FloatingWindow {
     private void updateDismissHot(boolean hot) {
         if (bubbleChrome != null) bubbleChrome.setHot(hot);
         if (dismissView == null) return;
-        int dsz = UiKit.dp(ctx, 52);
-        dismissView.setBackground(UiKit.roundRectStroke(
-                hot ? UiKit.DANGER_FILL : 0xD9151921,
-                dsz * 0.5f,
-                UiKit.dp(ctx, hot ? 1.6f : 1.2f),
-                hot ? UiKit.DANGER : UiKit.BORDER_DOCK
-        ));
+        dismissView.setBackground(hot ? UiKit.glassDangerPill(ctx, 26) : UiKit.glassDock(ctx, 26));
         dismissGlyph.setTint(hot ? UiKit.DANGER : UiKit.TEXT_DIM);
         dismissView.animate().scaleX(hot ? 1.15f : 1f).scaleY(hot ? 1.15f : 1f).setDuration(100).start();
     }
@@ -1349,7 +1343,8 @@ public final class FloatingWindow {
         private final Paint arcPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final RectF rect = new RectF();
         private final RectF cornerOval = new RectF();
-        private Shader auroraShader;
+        private Shader idleShader;
+        private Shader activeShader;
         private boolean resizing;
 
         FrameBorderOverlay(Context ctx, float radius) {
@@ -1364,31 +1359,33 @@ public final class FloatingWindow {
             arcPaint.setStyle(Paint.Style.STROKE);
             arcPaint.setStrokeCap(Paint.Cap.ROUND);
             arcPaint.setStrokeWidth(UiKit.dpf(ctx, 2.5f));
-            arcPaint.setColor(0x55D4DCE8);
+            arcPaint.setColor(0x60DCE2EC);
         }
 
         @Override
         protected void onSizeChanged(int w, int h, int oldw, int oldh) {
             if (w > 0 && h > 0) {
-                auroraShader = new LinearGradient(
-                        0, 0, w, h,
-                        new int[]{UiKit.AURORA, UiKit.AURORA_BLUE, UiKit.AURORA_VIO},
-                        new float[]{0f, 0.55f, 1f}, Shader.TileMode.CLAMP);
-                if (resizing) {
-                    borderPaint.setShader(auroraShader);
-                    arcPaint.setShader(auroraShader);
-                }
+                idleShader = new LinearGradient(
+                        0, 0, 0, h,
+                        new int[]{0x54FFFFFF, 0x16FFFFFF, 0x0CFFFFFF, 0x2EFFFFFF},
+                        new float[]{0f, 0.35f, 0.78f, 1f}, Shader.TileMode.CLAMP);
+                activeShader = new LinearGradient(
+                        0, 0, 0, h,
+                        new int[]{0xE0FFFFFF, 0x80FFFFFF, 0xBAFFFFFF},
+                        new float[]{0f, 0.5f, 1f}, Shader.TileMode.CLAMP);
+                borderPaint.setShader(resizing ? activeShader : idleShader);
+                arcPaint.setShader(resizing ? activeShader : null);
             }
         }
 
         void setResizing(boolean r) {
             if (this.resizing != r) {
                 this.resizing = r;
-                borderPaint.setShader(r ? auroraShader : null);
-                arcPaint.setShader(r ? auroraShader : null);
-                borderPaint.setColor(r ? UiKit.AURORA : UiKit.BORDER_WIN);
+                borderPaint.setShader(r ? activeShader : idleShader);
+                arcPaint.setShader(r ? activeShader : null);
+                borderPaint.setColor(r ? 0xFFFFFFFF : UiKit.BORDER_WIN);
                 borderPaint.setStrokeWidth(UiKit.dpf(getContext(), r ? 2.2f : 1.1f));
-                arcPaint.setColor(r ? UiKit.AURORA : 0x55D4DCE8);
+                arcPaint.setColor(r ? 0xFFFFFFFF : 0x60DCE2EC);
                 invalidate();
             }
         }

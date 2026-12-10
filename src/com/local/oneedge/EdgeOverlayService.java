@@ -269,10 +269,10 @@ public final class EdgeOverlayService extends Service {
         bLp.leftMargin = right ? 0 : edgeMargin;
         handleBar.setLayoutParams(bLp);
         handleBar.setBackground(UiKit.roundRectStroke(
-                0xFFE4EAF4,
+                0xF2FFFFFF,
                 barW * 0.6f,
                 Math.max(1, UiKit.dp(this, 0.7f)),
-                0x40000000
+                0x52000000
         ));
         handleBar.setAlpha(prefs.getHandleAlphaPct() / 100f);
         wm.updateViewLayout(handleRoot, handleLp);
@@ -288,7 +288,7 @@ public final class EdgeOverlayService extends Service {
             boolean opened;
             final Runnable longPressTask = () -> {
                 repositioning = true;
-                handleBar.setBackground(UiKit.roundRect(UiKit.AURORA, UiKit.dpf(EdgeOverlayService.this, 6)));
+                handleBar.setBackground(UiKit.roundRect(UiKit.ACCENT, UiKit.dpf(EdgeOverlayService.this, 6)));
                 handleBar.setAlpha(1f);
                 vibrateTick();
             };
@@ -371,9 +371,8 @@ public final class EdgeOverlayService extends Service {
         panelCard.setOrientation(LinearLayout.VERTICAL);
         panelCard.setGravity(Gravity.CENTER_HORIZONTAL);
         panelCard.setPadding(UiKit.dp(this, 8), UiKit.dp(this, 10), UiKit.dp(this, 8), UiKit.dp(this, 10));
-        panelCard.setBackground(UiKit.roundRectStroke(
-                UiKit.DOCK_BG, UiKit.dpf(this, 24), UiKit.dp(this, 1), UiKit.BORDER_DOCK));
-        panelCard.setElevation(0f);
+        panelCard.setBackground(UiKit.glassDock(this, 26));
+        panelCard.setElevation(UiKit.dpf(this, 8));
         panelCard.setClickable(true);
 
         ScrollView sv = new ScrollView(this);
@@ -406,13 +405,20 @@ public final class EdgeOverlayService extends Service {
             FrameLayout iconWrap = new FrameLayout(this);
             ImageView iv = new ImageView(this);
             iv.setImageDrawable(icon);
+            iv.setOutlineProvider(new android.view.ViewOutlineProvider() {
+                @Override
+                public void getOutline(View view, android.graphics.Outline outline) {
+                    outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), UiKit.dpf(EdgeOverlayService.this, 11));
+                }
+            });
+            iv.setClipToOutline(true);
             int isz = UiKit.dp(this, 40);
             iconWrap.addView(iv, new FrameLayout.LayoutParams(isz, isz));
 
             if (findWindow(pkg) != null) {
                 View activeInd = new View(this);
-                activeInd.setBackground(UiKit.roundRect(UiKit.AURORA, UiKit.dpf(this, 3)));
-                FrameLayout.LayoutParams aLp = new FrameLayout.LayoutParams(UiKit.dp(this, 14), UiKit.dp(this, 2.8f));
+                activeInd.setBackground(UiKit.roundRect(UiKit.OK, UiKit.dpf(this, 3)));
+                FrameLayout.LayoutParams aLp = new FrameLayout.LayoutParams(UiKit.dp(this, 12), UiKit.dp(this, 2.8f));
                 aLp.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
                 iconWrap.addView(activeInd, aLp);
             }
@@ -474,8 +480,8 @@ public final class EdgeOverlayService extends Service {
         panelCard.animate()
                 .translationX(0f)
                 .alpha(1f)
-                .setDuration(155)
-                .setInterpolator(new DecelerateInterpolator())
+                .setDuration(240)
+                .setInterpolator(new android.view.animation.OvershootInterpolator(1.15f))
                 .start();
     }
 

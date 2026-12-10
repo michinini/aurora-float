@@ -16,6 +16,8 @@ import android.graphics.drawable.Drawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.provider.Settings;
 import android.text.Editable;
 import android.text.TextUtils;
@@ -26,6 +28,8 @@ import android.view.ViewGroup;
 import android.view.ViewOutlineProvider;
 import android.view.Window;
 import android.view.WindowManager;
+import android.view.animation.DecelerateInterpolator;
+import android.view.animation.OvershootInterpolator;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
@@ -41,13 +45,28 @@ import java.util.Locale;
 import java.util.Set;
 import rikka.shizuku.Shizuku;
 
+/** OLED Black + Smoked Liquid Glass control hub for Aurora Float. */
 public final class MainActivity extends Activity {
     private static final int REQ_SHIZUKU = 2001;
     private static final int REQ_UNKNOWN_SOURCES = 2002;
     private static final Typeface TF_MEDIUM = Typeface.create("sans-serif-medium", Typeface.NORMAL);
     private static final Typeface TF_REG = Typeface.create("sans-serif", Typeface.NORMAL);
 
+    private final Handler main = new Handler(Looper.getMainLooper());
     private Prefs prefs;
+    private boolean islandExpanded = false;
+
+    // Top spring-expanding Dynamic Pill overlay
+    private View islandScrim;
+    private FrameLayout islandShell;
+    private LinearLayout islandCompact;
+    private TextView islandMiniText;
+    private View islandMiniDot;
+    private LinearLayout islandExpandedBox;
+    private TextView islandBigSub;
+    private TextView islandPrimaryBtn;
+    private TextView islandSecondBtn;
+
     private UiKit.ToggleSwitch masterSwitch;
     private UiKit.ToggleSwitch fitSwitch;
     private TextView masterSub;
@@ -75,17 +94,33 @@ public final class MainActivity extends Activity {
     private View updateDlgBarFill;
     private View updateDlgBarTrack;
 
-    private final Shizuku.OnRequestPermissionResultListener permListener = (code, result) -> runOnUiThread(() -> {
+    private final Shizuku.OnRequestPermissionResultListener permListener = (code, result) -> main.post(() -> {
+        if (masterSwitch == null || isFinishing() || isDestroyed()) return;
         refreshStatus(true);
         if (result == PackageManager.PERMISSION_GRANTED && EdgeOverlayService.isRunning()) {
             sendSvcAction(EdgeOverlayService.ACTION_REFRESH);
         }
     });
 
+    private final Shizuku.OnBinderReceivedListener binderRx = () -> main.post(() -> {
+        if (masterSwitch == null || isFinishing() || isDestroyed()) return;
+        refreshStatus(false);
+        if (EdgeOverlayService.isRunning()) {
+            sendSvcAction(EdgeOverlayService.ACTION_REFRESH);
+        }
+    });
+
+    private final Shizuku.OnBinderDeadListener binderDead = () -> main.post(() -> {
+        if (masterSwitch == null || isFinishing() || isDestroyed()) return;
+        refreshStatus(false);
+    });
+
     private final BroadcastReceiver stateRx = new BroadcastReceiver() {
         @Override
         public void onReceive(Context context, Intent intent) {
-            refreshStatus(true);
+            if (masterSwitch != null && !isFinishing() && !isDestroyed()) {
+                refreshStatus(true);
+            }
         }
     };
 
@@ -106,7 +141,7 @@ public final class MainActivity extends Activity {
             }
             if (updateDlgBarTrack != null) updateDlgBarTrack.setVisibility(View.GONE);
             if ("cancelled".equals(msg)) {
-                setUpdateDialogStatus("Update cancelled.", UiKit.TEXT_DIM);
+                setUpdateDialogStatus("Cancelled.", UiKit.TEXT_DIM);
             } else if (msg != null && !msg.isEmpty()) {
                 setUpdateDialogStatus(msg, UiKit.DANGER);
             }
@@ -117,8 +152,11 @@ public final class MainActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         prefs = new Prefs(this);
-        Shizuku.addRequestPermissionResultListener(permListener);
+        // Inflate views before registering sticky Shizuku callbacks so early dispatches never see null views.
         setContentView(buildUi());
+        Shizuku.addBinderReceivedListenerSticky(binderRx);
+        Shizuku.addBinderDeadListener(binderDead);
+        Shizuku.addRequestPermissionResultListener(permListener);
         if (Build.VERSION.SDK_INT >= 33) {
             registerReceiver(stateRx, new IntentFilter(EdgeOverlayService.BROADCAST_STATE), Context.RECEIVER_NOT_EXPORTED);
             registerReceiver(installStatusRx, new IntentFilter(AppUpdater.BROADCAST_INSTALL_STATUS), Context.RECEIVER_NOT_EXPORTED);
@@ -152,7 +190,18 @@ public final class MainActivity extends Activity {
     }
 
     @Override
+    public void onBackPressed() {
+        if (islandExpanded) {
+            setIslandExpanded(false, true);
+            return;
+        }
+        super.onBackPressed();
+    }
+
+    @Override
     protected void onDestroy() {
+        Shizuku.removeBinderReceivedListener(binderRx);
+        Shizuku.removeBinderDeadListener(binderDead);
         Shizuku.removeRequestPermissionResultListener(permListener);
         try { unregisterReceiver(stateRx); } catch (Throwable ignored) {}
         try { unregisterReceiver(installStatusRx); } catch (Throwable ignored) {}
@@ -164,9 +213,8 @@ public final class MainActivity extends Activity {
         FrameLayout frame = new FrameLayout(this);
         frame.setBackgroundColor(UiKit.BG);
 
-        UiKit.AuroraBackdrop glow = new UiKit.AuroraBackdrop(this);
-        frame.addView(glow, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, UiKit.dp(this, 220)));
+        frame.addView(new UiKit.AuroraBackdrop(this), new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, UiKit.dp(this, 240)));
 
         ScrollView sv = new ScrollView(this);
         sv.setVerticalScrollBarEnabled(false);
@@ -175,104 +223,70 @@ public final class MainActivity extends Activity {
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
         int side = UiKit.dp(this, 18);
-        col.setPadding(side, UiKit.dp(this, 24), side, UiKit.dp(this, 36));
+        col.setPadding(side, UiKit.dp(this, 66), side, UiKit.dp(this, 36));
 
-        // Editorial header: inline mark + wordmark + quiet version tag
-        LinearLayout topBar = new LinearLayout(this);
-        topBar.setOrientation(LinearLayout.HORIZONTAL);
-        topBar.setGravity(Gravity.CENTER_VERTICAL);
-        topBar.setPadding(UiKit.dp(this, 2), 0, UiKit.dp(this, 2), UiKit.dp(this, 22));
-
-        ImageView mark = new ImageView(this);
-        mark.setImageResource(R.drawable.ic_launcher);
-        int mSz = UiKit.dp(this, 34);
-        LinearLayout.LayoutParams mLp = new LinearLayout.LayoutParams(mSz, mSz);
-        mLp.rightMargin = UiKit.dp(this, 12);
-        topBar.addView(mark, mLp);
-
-        TextView wordmark = text("Aurora Float", 21f, UiKit.TEXT, TF_MEDIUM);
-        wordmark.setLetterSpacing(-0.02f);
-        topBar.addView(wordmark, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-        TextView ver = text(AppUpdater.getCurrentVersion(this), 12f, UiKit.TEXT_MUTED, TF_REG);
-        ver.setOnClickListener(v -> checkForUpdates(true));
-        topBar.addView(ver);
-        col.addView(topBar);
-
-        // Master service toggle row
-        LinearLayout masterGroup = makeGroup();
-        LinearLayout masterRow = makeTapRow(() -> {
-            if (EdgeOverlayService.isRunning()) {
-                sendSvcAction(EdgeOverlayService.ACTION_STOP);
-            } else if (!Settings.canDrawOverlays(this)) {
-                openOverlaySettings();
-            } else {
-                startForegroundService(new Intent(this, EdgeOverlayService.class).setAction(EdgeOverlayService.ACTION_START));
-            }
-        });
-        masterRow.setPadding(UiKit.dp(this, 16), UiKit.dp(this, 15), UiKit.dp(this, 16), UiKit.dp(this, 15));
+        // Master Liquid Glass service toggle card
+        LinearLayout masterGroup = vStack();
+        masterGroup.setBackground(UiKit.glassDock(this, 24));
+        LinearLayout masterRow = makeTapRow(this::toggleEdgeService);
+        masterRow.setPadding(UiKit.dp(this, 18), UiKit.dp(this, 16), UiKit.dp(this, 16), UiKit.dp(this, 16));
         LinearLayout masterText = vStack();
-        masterText.addView(text("Edge handle", 15.5f, UiKit.TEXT, TF_MEDIUM));
-        masterSub = text("Off", 12.5f, UiKit.TEXT_DIM, TF_REG);
-        masterSub.setPadding(0, UiKit.dp(this, 1), 0, 0);
+        masterText.addView(text("Edge handle", 16f, UiKit.TEXT, TF_MEDIUM));
+        masterSub = text("Off", 12.2f, UiKit.TEXT_DIM, TF_REG);
+        masterSub.setPadding(0, UiKit.dp(this, 1.5f), 0, 0);
         masterText.addView(masterSub);
         masterRow.addView(masterText, weight1());
-
         masterSwitch = new UiKit.ToggleSwitch(this);
         masterRow.addView(masterSwitch);
         masterGroup.addView(masterRow);
         col.addView(masterGroup);
 
-        // ACCESS group
-        col.addView(sectionHeader("ACCESS"));
+        // SYSTEM
+        col.addView(sectionHeader("SYSTEM"));
         LinearLayout accessGroup = makeGroup();
 
         LinearLayout shRow = makeTapRow(this::requestShizuku);
-        shRow.addView(leadingIcon(UiKit.Glyph.SHIZUKU_LINK, UiKit.TEXT_DIM));
+        shRow.addView(leadingIcon(UiKit.Glyph.SHIZUKU_LINK));
         LinearLayout shCol = vStack();
         shCol.addView(text("Shizuku", 14.5f, UiKit.TEXT, TF_REG));
-        LinearLayout shStatusLine = new LinearLayout(this);
-        shStatusLine.setOrientation(LinearLayout.HORIZONTAL);
-        shStatusLine.setGravity(Gravity.CENTER_VERTICAL);
-        shStatusLine.setPadding(0, UiKit.dp(this, 2), 0, 0);
+        LinearLayout shLine = hRow();
+        shLine.setPadding(0, UiKit.dp(this, 2), 0, 0);
         shizukuDot = statusDot();
-        shStatusLine.addView(shizukuDot);
+        shLine.addView(shizukuDot);
         shizukuSub = text("Checking", 12f, UiKit.TEXT_DIM, TF_REG);
-        shStatusLine.addView(shizukuSub);
-        shCol.addView(shStatusLine);
+        shLine.addView(shizukuSub);
+        shCol.addView(shLine);
         shRow.addView(shCol, weight1());
-        shizukuAction = text("", 12.5f, UiKit.AURORA, TF_MEDIUM);
+        shizukuAction = text("", 12.2f, UiKit.TEXT, TF_MEDIUM);
         shRow.addView(shizukuAction);
         accessGroup.addView(shRow);
 
         accessGroup.addView(insetDivider());
 
         LinearLayout ovRow = makeTapRow(this::openOverlaySettings);
-        ovRow.addView(leadingIcon(UiKit.Glyph.LAYERS, UiKit.TEXT_DIM));
+        ovRow.addView(leadingIcon(UiKit.Glyph.LAYERS));
         LinearLayout ovCol = vStack();
-        ovCol.addView(text("Display over apps", 14.5f, UiKit.TEXT, TF_REG));
-        LinearLayout ovStatusLine = new LinearLayout(this);
-        ovStatusLine.setOrientation(LinearLayout.HORIZONTAL);
-        ovStatusLine.setGravity(Gravity.CENTER_VERTICAL);
-        ovStatusLine.setPadding(0, UiKit.dp(this, 2), 0, 0);
+        ovCol.addView(text("Overlay", 14.5f, UiKit.TEXT, TF_REG));
+        LinearLayout ovLine = hRow();
+        ovLine.setPadding(0, UiKit.dp(this, 2), 0, 0);
         overlayDot = statusDot();
-        ovStatusLine.addView(overlayDot);
+        ovLine.addView(overlayDot);
         overlaySub = text("Checking", 12f, UiKit.TEXT_DIM, TF_REG);
-        ovStatusLine.addView(overlaySub);
-        ovCol.addView(ovStatusLine);
+        ovLine.addView(overlaySub);
+        ovCol.addView(ovLine);
         ovRow.addView(ovCol, weight1());
         ovRow.addView(chevron());
         accessGroup.addView(ovRow);
         col.addView(accessGroup);
 
-        // APPS group
+        // APPS
         col.addView(sectionHeader("APPS"));
         LinearLayout appsGroup = makeGroup();
 
         LinearLayout favRow = makeTapRow(this::showAppPicker);
-        favRow.addView(leadingIcon(UiKit.Glyph.APPS, UiKit.TEXT_DIM));
+        favRow.addView(leadingIcon(UiKit.Glyph.APPS));
         LinearLayout favCol = vStack();
-        favCol.addView(text("Sidebar apps", 14.5f, UiKit.TEXT, TF_REG));
+        favCol.addView(text("Pinned apps", 14.5f, UiKit.TEXT, TF_REG));
         favSub = text("", 12f, UiKit.TEXT_DIM, TF_REG);
         favSub.setPadding(0, UiKit.dp(this, 1), 0, 0);
         favCol.addView(favSub);
@@ -281,7 +295,7 @@ public final class MainActivity extends Activity {
         favPreviewStack = new FrameLayout(this);
         LinearLayout.LayoutParams fpLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, UiKit.dp(this, 26));
-        fpLp.rightMargin = UiKit.dp(this, 4);
+        fpLp.rightMargin = UiKit.dp(this, 6);
         favRow.addView(favPreviewStack, fpLp);
         favRow.addView(chevron());
         appsGroup.addView(favRow);
@@ -289,10 +303,10 @@ public final class MainActivity extends Activity {
         appsGroup.addView(insetDivider());
 
         LinearLayout prevRow = makeTapRow(this::launchPreview);
-        prevRow.addView(leadingIcon(UiKit.Glyph.WINDOW_PREVIEW, UiKit.TEXT_DIM));
+        prevRow.addView(leadingIcon(UiKit.Glyph.WINDOW_PREVIEW));
         LinearLayout prevCol = vStack();
-        prevCol.addView(text("Open preview", 14.5f, UiKit.TEXT, TF_REG));
-        TextView prevSub = text("Launches Settings in a window", 12f, UiKit.TEXT_DIM, TF_REG);
+        prevCol.addView(text("Test window", 14.5f, UiKit.TEXT, TF_REG));
+        TextView prevSub = text("Open Settings floating", 12f, UiKit.TEXT_DIM, TF_REG);
         prevSub.setPadding(0, UiKit.dp(this, 1), 0, 0);
         prevCol.addView(prevSub);
         prevRow.addView(prevCol, weight1());
@@ -300,21 +314,17 @@ public final class MainActivity extends Activity {
         appsGroup.addView(prevRow);
         col.addView(appsGroup);
 
-        // HANDLE group
+        // HANDLE
         col.addView(sectionHeader("HANDLE"));
         LinearLayout handleGroup = makeGroup();
         int gp = UiKit.dp(this, 16);
 
-        LinearLayout sideBox = new LinearLayout(this);
-        sideBox.setOrientation(LinearLayout.HORIZONTAL);
-        sideBox.setGravity(Gravity.CENTER_VERTICAL);
-        sideBox.setPadding(gp, UiKit.dp(this, 12), gp, UiKit.dp(this, 12));
-        sideBox.addView(text("Position", 14.5f, UiKit.TEXT, TF_REG), weight1());
+        LinearLayout sideBox = segRow("Side");
         LinearLayout sideSeg = makeSegTrack();
         leftTab = makeSegOption("Left", () -> { prefs.setRightSide(false); updateSegments(); notifyRefresh(); });
         rightTab = makeSegOption("Right", () -> { prefs.setRightSide(true); updateSegments(); notifyRefresh(); });
-        sideSeg.addView(leftTab, segWidth(68));
-        sideSeg.addView(rightTab, segWidth(68));
+        sideSeg.addView(leftTab, segWidth(66));
+        sideSeg.addView(rightTab, segWidth(66));
         sideBox.addView(sideSeg);
         handleGroup.addView(sideBox);
 
@@ -334,9 +344,9 @@ public final class MainActivity extends Activity {
             notifyRefresh();
         }));
         col.addView(handleGroup);
-        col.addView(footnote("Press and hold the handle on screen to slide it up or down."));
+        col.addView(footnote("Hold the edge handle to slide vertically."));
 
-        // WINDOW group
+        // WINDOW
         col.addView(sectionHeader("WINDOW"));
         LinearLayout winGroup = makeGroup();
 
@@ -344,8 +354,8 @@ public final class MainActivity extends Activity {
         LinearLayout rendSeg = makeSegTrack();
         engSurfTab = makeSegOption("Surface", () -> { prefs.setUseHwcSurfaceView(true); updateSegments(); });
         engTexTab = makeSegOption("Texture", () -> { prefs.setUseHwcSurfaceView(false); updateSegments(); });
-        rendSeg.addView(engSurfTab, segWidth(76));
-        rendSeg.addView(engTexTab, segWidth(76));
+        rendSeg.addView(engSurfTab, segWidth(74));
+        rendSeg.addView(engTexTab, segWidth(74));
         rendBox.addView(rendSeg);
         winGroup.addView(rendBox);
 
@@ -356,22 +366,22 @@ public final class MainActivity extends Activity {
         sc60Tab = makeSegOption("60%", () -> { prefs.setRenderScalePct(60); updateSegments(); notifyRefresh(); });
         sc75Tab = makeSegOption("75%", () -> { prefs.setRenderScalePct(75); updateSegments(); notifyRefresh(); });
         sc100Tab = makeSegOption("100%", () -> { prefs.setRenderScalePct(100); updateSegments(); notifyRefresh(); });
-        scaleSeg.addView(sc60Tab, segWidth(50));
-        scaleSeg.addView(sc75Tab, segWidth(50));
-        scaleSeg.addView(sc100Tab, segWidth(54));
+        scaleSeg.addView(sc60Tab, segWidth(48));
+        scaleSeg.addView(sc75Tab, segWidth(48));
+        scaleSeg.addView(sc100Tab, segWidth(52));
         scaleBox.addView(scaleSeg);
         winGroup.addView(scaleBox);
 
         winGroup.addView(fullDivider());
 
-        LinearLayout fpsBox = segRow("Frame cap");
+        LinearLayout fpsBox = segRow("FPS cap");
         LinearLayout fpsSeg = makeSegTrack();
         fps30Tab = makeSegOption("30", () -> { prefs.setTargetFps(30); updateSegments(); });
         fps60Tab = makeSegOption("60", () -> { prefs.setTargetFps(60); updateSegments(); });
-        fpsAutoTab = makeSegOption("Auto", () -> { prefs.setTargetFps(0); updateSegments(); });
+        fpsAutoTab = makeSegOption("Max", () -> { prefs.setTargetFps(0); updateSegments(); });
         fpsSeg.addView(fps30Tab, segWidth(46));
         fpsSeg.addView(fps60Tab, segWidth(46));
-        fpsSeg.addView(fpsAutoTab, segWidth(54));
+        fpsSeg.addView(fpsAutoTab, segWidth(52));
         fpsBox.addView(fpsSeg);
         winGroup.addView(fpsBox);
 
@@ -385,7 +395,7 @@ public final class MainActivity extends Activity {
         fitRow.setPadding(gp, UiKit.dp(this, 12), gp, UiKit.dp(this, 12));
         LinearLayout fitCol = vStack();
         fitCol.addView(text("Fit layout", 14.5f, UiKit.TEXT, TF_REG));
-        TextView fitSub = text("Keep phone proportions when small", 12f, UiKit.TEXT_DIM, TF_REG);
+        TextView fitSub = text("Keep phone proportions", 12f, UiKit.TEXT_DIM, TF_REG);
         fitSub.setPadding(0, UiKit.dp(this, 1), 0, 0);
         fitCol.addView(fitSub);
         fitRow.addView(fitCol, weight1());
@@ -394,26 +404,24 @@ public final class MainActivity extends Activity {
         winGroup.addView(fitRow);
 
         winGroup.addView(fullDivider());
-        winGroup.addView(sliderRow("Density", 130, 300, prefs.getWindowDpi(), " dpi", v -> {
+        winGroup.addView(sliderRow("DPI", 130, 300, prefs.getWindowDpi(), "", v -> {
             prefs.setWindowDpi(v);
             notifyRefresh();
         }));
         col.addView(winGroup);
-        col.addView(footnote("Tap the top pill inside a window for 9:16, 9:19, 16:9 and opacity. Closing a window stops the app."));
+        col.addView(footnote("Tap the top bar pill in any window for aspect ratios and opacity."));
 
-        col.addView(sectionHeader("UPDATES"));
+        // ABOUT
+        col.addView(sectionHeader("ABOUT"));
         LinearLayout updGroup = makeGroup();
         LinearLayout updRow = makeTapRow(() -> {
-            if (availableUpdate != null) {
-                showUpdateDialog(availableUpdate);
-            } else {
-                checkForUpdates(true);
-            }
+            if (availableUpdate != null) showUpdateDialog(availableUpdate);
+            else checkForUpdates(true);
         });
-        updRow.addView(leadingIcon(UiKit.Glyph.DOWNLOAD, UiKit.TEXT_DIM));
+        updRow.addView(leadingIcon(UiKit.Glyph.DOWNLOAD));
         LinearLayout updCol = vStack();
-        updCol.addView(text("App updates", 14.5f, UiKit.TEXT, TF_REG));
-        updateSub = text("Version " + AppUpdater.getCurrentVersion(this), 12f, UiKit.TEXT_DIM, TF_REG);
+        updCol.addView(text("Updates", 14.5f, UiKit.TEXT, TF_REG));
+        updateSub = text("v" + AppUpdater.getCurrentVersion(this), 12f, UiKit.TEXT_DIM, TF_REG);
         updateSub.setPadding(0, UiKit.dp(this, 2), 0, 0);
         updCol.addView(updateSub);
         updRow.addView(updCol, weight1());
@@ -424,12 +432,176 @@ public final class MainActivity extends Activity {
         sv.addView(col);
         frame.addView(sv, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        buildDynamicPillOverlay(frame);
         return frame;
+    }
+
+    private void buildDynamicPillOverlay(FrameLayout root) {
+        islandScrim = new View(this);
+        islandScrim.setBackgroundColor(0x66000000);
+        islandScrim.setAlpha(0f);
+        islandScrim.setVisibility(View.GONE);
+        islandScrim.setOnClickListener(v -> setIslandExpanded(false, true));
+        root.addView(islandScrim, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        islandShell = new FrameLayout(this);
+        islandShell.setBackground(UiKit.glassIsland(this, 20));
+        islandShell.setElevation(UiKit.dpf(this, 16));
+        islandShell.setOutlineProvider(new ViewOutlineProvider() {
+            @Override
+            public void getOutline(View view, Outline outline) {
+                float r = islandExpanded ? UiKit.dpf(MainActivity.this, 26) : view.getHeight() * 0.5f;
+                outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), r);
+            }
+        });
+        islandShell.setClipToOutline(true);
+
+        islandCompact = hRow();
+        islandCompact.setPadding(UiKit.dp(this, 10), UiKit.dp(this, 7), UiKit.dp(this, 13), UiKit.dp(this, 7));
+        ImageView miniMark = new ImageView(this);
+        miniMark.setImageResource(R.drawable.ic_launcher);
+        int miSz = UiKit.dp(this, 22);
+        LinearLayout.LayoutParams miLp = new LinearLayout.LayoutParams(miSz, miSz);
+        miLp.rightMargin = UiKit.dp(this, 8);
+        islandCompact.addView(miniMark, miLp);
+
+        islandMiniText = text("Aurora Float", 13.4f, UiKit.TEXT, TF_MEDIUM);
+        islandMiniText.setLetterSpacing(-0.015f);
+        islandMiniText.setSingleLine(true);
+        islandCompact.addView(islandMiniText);
+
+        islandMiniDot = new View(this);
+        int dsz = UiKit.dp(this, 6.5f);
+        LinearLayout.LayoutParams mdLp = new LinearLayout.LayoutParams(dsz, dsz);
+        mdLp.leftMargin = UiKit.dp(this, 8);
+        islandCompact.addView(islandMiniDot, mdLp);
+        islandCompact.setOnClickListener(v -> setIslandExpanded(true, true));
+        islandShell.addView(islandCompact, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
+
+        islandExpandedBox = vStack();
+        islandExpandedBox.setPadding(UiKit.dp(this, 16), UiKit.dp(this, 14), UiKit.dp(this, 16), UiKit.dp(this, 14));
+        islandExpandedBox.setVisibility(View.GONE);
+
+        LinearLayout top = hRow();
+        ImageView bigMark = new ImageView(this);
+        bigMark.setImageResource(R.drawable.ic_launcher);
+        int biSz = UiKit.dp(this, 38);
+        LinearLayout.LayoutParams biLp = new LinearLayout.LayoutParams(biSz, biSz);
+        biLp.rightMargin = UiKit.dp(this, 12);
+        top.addView(bigMark, biLp);
+
+        LinearLayout meta = vStack();
+        meta.addView(text("Aurora Float", 15f, UiKit.TEXT, TF_MEDIUM));
+        islandBigSub = text("Off", 12f, UiKit.TEXT_DIM, TF_REG);
+        islandBigSub.setPadding(0, UiKit.dp(this, 1.5f), 0, 0);
+        meta.addView(islandBigSub);
+        top.addView(meta, weight1());
+
+        FrameLayout closeBtn = new FrameLayout(this);
+        closeBtn.setBackground(UiKit.glassDroplet(this, 14));
+        closeBtn.addView(new UiKit.GlyphView(this, UiKit.Glyph.CLOSE, UiKit.TEXT_DIM, 13f, false),
+                new FrameLayout.LayoutParams(UiKit.dp(this, 18), UiKit.dp(this, 18), Gravity.CENTER));
+        UiKit.addPressFeedback(closeBtn);
+        closeBtn.setOnClickListener(v -> setIslandExpanded(false, true));
+        top.addView(closeBtn, new LinearLayout.LayoutParams(UiKit.dp(this, 28), UiKit.dp(this, 28)));
+        islandExpandedBox.addView(top);
+
+        LinearLayout acts = hRow();
+        acts.setPadding(0, UiKit.dp(this, 13), 0, 0);
+        islandPrimaryBtn = text("Enable", 12.8f, UiKit.ACCENT_INK, TF_MEDIUM);
+        islandPrimaryBtn.setGravity(Gravity.CENTER);
+        islandPrimaryBtn.setBackground(UiKit.glassWhitePill(this, 15));
+        islandPrimaryBtn.setPadding(UiKit.dp(this, 14), UiKit.dp(this, 8), UiKit.dp(this, 14), UiKit.dp(this, 8));
+        UiKit.addPressFeedback(islandPrimaryBtn);
+        islandPrimaryBtn.setOnClickListener(v -> {
+            setIslandExpanded(false, true);
+            toggleEdgeService();
+        });
+        acts.addView(islandPrimaryBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        islandSecondBtn = text("Test", 12.5f, UiKit.TEXT, TF_MEDIUM);
+        islandSecondBtn.setGravity(Gravity.CENTER);
+        islandSecondBtn.setBackground(UiKit.glassDroplet(this, 15));
+        islandSecondBtn.setPadding(UiKit.dp(this, 14), UiKit.dp(this, 8), UiKit.dp(this, 14), UiKit.dp(this, 8));
+        UiKit.addPressFeedback(islandSecondBtn);
+        islandSecondBtn.setOnClickListener(v -> {
+            setIslandExpanded(false, true);
+            if (availableUpdate != null) showUpdateDialog(availableUpdate);
+            else launchPreview();
+        });
+        LinearLayout.LayoutParams sLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        sLp.leftMargin = UiKit.dp(this, 8);
+        acts.addView(islandSecondBtn, sLp);
+        islandExpandedBox.addView(acts);
+
+        int screenW = getResources().getDisplayMetrics().widthPixels;
+        int expW = Math.min(UiKit.dp(this, 356), Math.max(UiKit.dp(this, 280), screenW - UiKit.dp(this, 36)));
+        islandShell.addView(islandExpandedBox, new FrameLayout.LayoutParams(expW, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        FrameLayout.LayoutParams shLp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+        shLp.topMargin = UiKit.dp(this, 10);
+        root.addView(islandShell, shLp);
+    }
+
+    private void setIslandExpanded(boolean open, boolean animate) {
+        if (islandExpanded == open && animate) return;
+        islandExpanded = open;
+        islandShell.setBackground(open ? UiKit.glassDock(this, 26) : UiKit.glassIsland(this, 20));
+        islandCompact.setVisibility(open ? View.GONE : View.VISIBLE);
+        islandExpandedBox.setVisibility(open ? View.VISIBLE : View.GONE);
+        islandShell.invalidateOutline();
+        if (open) {
+            islandScrim.setVisibility(View.VISIBLE);
+            if (animate) {
+                islandScrim.animate().cancel();
+                islandScrim.animate().alpha(1f).setDuration(190).start();
+                islandShell.setPivotY(0f);
+                islandShell.setScaleX(0.68f);
+                islandShell.setScaleY(0.58f);
+                islandShell.animate().cancel();
+                islandShell.animate().scaleX(1f).scaleY(1f)
+                        .setDuration(290)
+                        .setInterpolator(new OvershootInterpolator(1.35f))
+                        .start();
+            } else {
+                islandScrim.setAlpha(1f);
+            }
+        } else {
+            if (animate) {
+                islandScrim.animate().cancel();
+                islandScrim.animate().alpha(0f).setDuration(160)
+                        .withEndAction(() -> islandScrim.setVisibility(View.GONE)).start();
+                islandShell.setScaleX(1.16f);
+                islandShell.setScaleY(1.12f);
+                islandShell.animate().cancel();
+                islandShell.animate().scaleX(1f).scaleY(1f)
+                        .setDuration(220)
+                        .setInterpolator(new DecelerateInterpolator(2.2f))
+                        .start();
+            } else {
+                islandScrim.setAlpha(0f);
+                islandScrim.setVisibility(View.GONE);
+            }
+        }
+    }
+
+    private void toggleEdgeService() {
+        if (EdgeOverlayService.isRunning()) {
+            sendSvcAction(EdgeOverlayService.ACTION_STOP);
+        } else if (!Settings.canDrawOverlays(this)) {
+            openOverlaySettings();
+        } else {
+            startForegroundService(new Intent(this, EdgeOverlayService.class).setAction(EdgeOverlayService.ACTION_START));
+        }
     }
 
     private void checkForUpdates(boolean manual) {
         if (manual && updateSub != null) {
-            updateSub.setText("Checking for updates...");
+            updateSub.setText("Checking...");
             updateSub.setTextColor(UiKit.TEXT_DIM);
         }
         AppUpdater.checkLatest(this, manual, new AppUpdater.CheckCallback() {
@@ -438,9 +610,10 @@ public final class MainActivity extends Activity {
                 if (isFinishing() || isDestroyed()) return;
                 availableUpdate = info;
                 if (updateSub != null) {
-                    updateSub.setText("Version " + info.version + " available");
-                    updateSub.setTextColor(UiKit.AURORA);
+                    updateSub.setText("v" + info.version + " available");
+                    updateSub.setTextColor(UiKit.OK);
                 }
+                refreshStatus(false);
                 showUpdateDialog(info);
             }
 
@@ -449,16 +622,17 @@ public final class MainActivity extends Activity {
                 if (isFinishing() || isDestroyed()) return;
                 availableUpdate = null;
                 if (updateSub != null) {
-                    updateSub.setText(manual ? "Up to date (" + currentVersion + ")" : "Version " + currentVersion);
+                    updateSub.setText(manual ? "Up to date · v" + currentVersion : "v" + currentVersion);
                     updateSub.setTextColor(UiKit.TEXT_DIM);
                 }
+                refreshStatus(false);
             }
 
             @Override
             public void onError(String reason) {
                 if (isFinishing() || isDestroyed() || !manual) return;
                 if (updateSub != null) {
-                    updateSub.setText("Could not reach GitHub");
+                    updateSub.setText("GitHub unreachable");
                     updateSub.setTextColor(UiKit.WARN);
                 }
             }
@@ -471,17 +645,16 @@ public final class MainActivity extends Activity {
         dlg.requestWindowFeature(Window.FEATURE_NO_TITLE);
         dlg.setCanceledOnTouchOutside(false);
 
-        LinearLayout sheet = new LinearLayout(this);
-        sheet.setOrientation(LinearLayout.VERTICAL);
-        sheet.setBackground(UiKit.roundRectStroke(UiKit.SURFACE, UiKit.dpf(this, 24), UiKit.dp(this, 1), UiKit.BORDER_DOCK));
+        LinearLayout sheet = vStack();
+        sheet.setBackground(UiKit.glassCard(this, 26));
         sheet.setPadding(UiKit.dp(this, 20), UiKit.dp(this, 20), UiKit.dp(this, 20), UiKit.dp(this, 14));
 
-        sheet.addView(text("Update available", 17.5f, UiKit.TEXT, TF_MEDIUM));
+        sheet.addView(text("Update ready", 17.5f, UiKit.TEXT, TF_MEDIUM));
 
         String sizeStr = AppUpdater.formatBytes(info.sizeBytes);
-        String meta = AppUpdater.getCurrentVersion(this) + "  →  " + info.version
+        String meta = "v" + AppUpdater.getCurrentVersion(this) + "  →  v" + info.version
                 + (sizeStr.isEmpty() ? "" : "  ·  " + sizeStr);
-        TextView metaTv = text(meta, 12.5f, UiKit.AURORA, TF_MEDIUM);
+        TextView metaTv = text(meta, 12.5f, UiKit.OK, TF_MEDIUM);
         metaTv.setPadding(0, UiKit.dp(this, 4), 0, UiKit.dp(this, 12));
         sheet.addView(metaTv);
 
@@ -497,9 +670,7 @@ public final class MainActivity extends Activity {
             notesScroll.measure(
                     View.MeasureSpec.makeMeasureSpec((int) (getResources().getDisplayMetrics().widthPixels * 0.76f), View.MeasureSpec.AT_MOST),
                     View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
-            if (notesScroll.getMeasuredHeight() > maxNotesH) {
-                nLp.height = maxNotesH;
-            }
+            if (notesScroll.getMeasuredHeight() > maxNotesH) nLp.height = maxNotesH;
             nLp.bottomMargin = UiKit.dp(this, 12);
             sheet.addView(notesScroll, nLp);
         }
@@ -508,7 +679,7 @@ public final class MainActivity extends Activity {
         barTrack.setBackground(UiKit.roundRect(UiKit.SURFACE_HIGH, UiKit.dpf(this, 3)));
         barTrack.setVisibility(View.GONE);
         View barFill = new View(this);
-        barFill.setBackground(UiKit.roundRect(UiKit.AURORA, UiKit.dpf(this, 3)));
+        barFill.setBackground(UiKit.roundRect(UiKit.TEXT, UiKit.dpf(this, 3)));
         barTrack.addView(barFill, new FrameLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT));
         LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, UiKit.dp(this, 5));
         bLp.bottomMargin = UiKit.dp(this, 8);
@@ -519,8 +690,7 @@ public final class MainActivity extends Activity {
         statusTv.setPadding(0, 0, 0, UiKit.dp(this, 6));
         sheet.addView(statusTv);
 
-        LinearLayout footer = new LinearLayout(this);
-        footer.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout footer = hRow();
         footer.setGravity(Gravity.END);
         footer.setPadding(0, UiKit.dp(this, 6), 0, UiKit.dp(this, 2));
 
@@ -534,23 +704,16 @@ public final class MainActivity extends Activity {
             }
         });
 
-        TextView action = text("Update", 14f, 0xFF0A1417, TF_MEDIUM);
-        action.setBackground(UiKit.roundRect(UiKit.AURORA, UiKit.dpf(this, 16)));
+        TextView action = text("Update", 13.8f, UiKit.ACCENT_INK, TF_MEDIUM);
+        action.setBackground(UiKit.glassWhitePill(this, 16));
         action.setPadding(UiKit.dp(this, 20), UiKit.dp(this, 9), UiKit.dp(this, 20), UiKit.dp(this, 9));
+        UiKit.addPressFeedback(action);
         action.setOnClickListener(v -> handleUpdateTap(info));
         footer.addView(later);
         footer.addView(action);
         sheet.addView(footer);
 
-        dlg.setContentView(sheet);
-        Window w = dlg.getWindow();
-        if (w != null) {
-            w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
-            WindowManager.LayoutParams wlp = w.getAttributes();
-            wlp.width = (int) (getResources().getDisplayMetrics().widthPixels * 0.88f);
-            wlp.dimAmount = 0.62f;
-            w.setAttributes(wlp);
-        }
+        showSheetDialog(dlg, sheet, 0.88f);
         updateDialog = dlg;
         updateDlgStatus = statusTv;
         updateDlgAction = action;
@@ -563,18 +726,16 @@ public final class MainActivity extends Activity {
             updateDlgBarFill = null;
             updateDlgBarTrack = null;
         });
-        dlg.show();
     }
 
     private void handleUpdateTap(AppUpdater.ReleaseInfo info) {
         if (AppUpdater.isDownloading()) return;
         if (!getPackageManager().canRequestPackageInstalls()) {
             pendingInstallUpdate = info;
-            setUpdateDialogStatus("Allow Aurora Float to install updates, then return here.", UiKit.WARN);
+            setUpdateDialogStatus("Allow installing updates, then return here.", UiKit.WARN);
             try {
-                Intent i = new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                        Uri.parse("package:" + getPackageName()));
-                startActivityForResult(i, REQ_UNKNOWN_SOURCES);
+                startActivityForResult(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                        Uri.parse("package:" + getPackageName())), REQ_UNKNOWN_SOURCES);
             } catch (Throwable t) {
                 Toast.makeText(this, "Enable Install unknown apps in Settings.", Toast.LENGTH_LONG).show();
             }
@@ -601,9 +762,9 @@ public final class MainActivity extends Activity {
                 if (isFinishing() || isDestroyed()) return;
                 if (percent >= 0) {
                     setUpdateBarFraction(percent / 100f);
-                    setUpdateDialogStatus("Downloading " + percent + "%", UiKit.TEXT_DIM);
+                    setUpdateDialogStatus(percent + "%", UiKit.TEXT_DIM);
                 } else {
-                    setUpdateDialogStatus("Downloading " + AppUpdater.formatBytes(downloadedBytes), UiKit.TEXT_DIM);
+                    setUpdateDialogStatus(AppUpdater.formatBytes(downloadedBytes), UiKit.TEXT_DIM);
                 }
             }
 
@@ -612,7 +773,7 @@ public final class MainActivity extends Activity {
                 if (isFinishing() || isDestroyed()) return;
                 setUpdateBarFraction(1f);
                 if (updateDlgAction != null) updateDlgAction.setText("Installing");
-                setUpdateDialogStatus("Opening installer...", UiKit.AURORA);
+                setUpdateDialogStatus("Opening installer...", UiKit.OK);
             }
 
             @Override
@@ -675,24 +836,19 @@ public final class MainActivity extends Activity {
         Dialog dlg = new Dialog(this);
         dlg.requestWindowFeature(Window.FEATURE_NO_TITLE);
 
-        LinearLayout sheet = new LinearLayout(this);
-        sheet.setOrientation(LinearLayout.VERTICAL);
-        sheet.setBackground(UiKit.roundRectStroke(UiKit.SURFACE, UiKit.dpf(this, 24), UiKit.dp(this, 1), UiKit.BORDER_DOCK));
+        LinearLayout sheet = vStack();
+        sheet.setBackground(UiKit.glassCard(this, 26));
         sheet.setPadding(UiKit.dp(this, 16), UiKit.dp(this, 18), UiKit.dp(this, 16), UiKit.dp(this, 12));
 
-        LinearLayout head = new LinearLayout(this);
-        head.setOrientation(LinearLayout.HORIZONTAL);
-        head.setGravity(Gravity.CENTER_VERTICAL);
-        head.setPadding(UiKit.dp(this, 4), 0, UiKit.dp(this, 4), UiKit.dp(this, 14));
-        head.addView(text("Sidebar apps", 17f, UiKit.TEXT, TF_MEDIUM), weight1());
+        LinearLayout head = hRow();
+        head.setPadding(UiKit.dp(this, 4), 0, UiKit.dp(this, 4), UiKit.dp(this, 12));
+        head.addView(text("Pinned apps", 17f, UiKit.TEXT, TF_MEDIUM), weight1());
         TextView countLabel = text(selected.size() + " selected", 12f, UiKit.TEXT_DIM, TF_REG);
         head.addView(countLabel);
         sheet.addView(head);
 
-        LinearLayout searchWrap = new LinearLayout(this);
-        searchWrap.setOrientation(LinearLayout.HORIZONTAL);
-        searchWrap.setGravity(Gravity.CENTER_VERTICAL);
-        searchWrap.setBackground(UiKit.roundRect(UiKit.SURFACE_HIGH, UiKit.dpf(this, 14)));
+        LinearLayout searchWrap = hRow();
+        searchWrap.setBackground(UiKit.roundRectStroke(UiKit.SURFACE_HIGH, UiKit.dpf(this, 14), 1, 0x1EFFFFFF));
         searchWrap.setPadding(UiKit.dp(this, 12), UiKit.dp(this, 2), UiKit.dp(this, 12), UiKit.dp(this, 2));
         UiKit.GlyphView sIcon = new UiKit.GlyphView(this, UiKit.Glyph.SEARCH, UiKit.TEXT_MUTED, 15.5f, false);
         LinearLayout.LayoutParams siLp = new LinearLayout.LayoutParams(UiKit.dp(this, 20), UiKit.dp(this, 20));
@@ -700,7 +856,7 @@ public final class MainActivity extends Activity {
         searchWrap.addView(sIcon, siLp);
 
         EditText search = new EditText(this);
-        search.setHint("Filter apps");
+        search.setHint("Search");
         search.setHintTextColor(UiKit.TEXT_MUTED);
         search.setTextColor(UiKit.TEXT);
         search.setTextSize(14f);
@@ -715,8 +871,7 @@ public final class MainActivity extends Activity {
 
         ScrollView sv = new ScrollView(this);
         sv.setVerticalScrollBarEnabled(false);
-        LinearLayout listCol = new LinearLayout(this);
-        listCol.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout listCol = vStack();
         sv.addView(listCol);
         int listH = (int) (getResources().getDisplayMetrics().heightPixels * 0.48f);
         sheet.addView(sv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, listH));
@@ -730,14 +885,18 @@ public final class MainActivity extends Activity {
                 if (!q.isEmpty() && !name.toLowerCase(Locale.ROOT).contains(q) && !pkg.toLowerCase(Locale.ROOT).contains(q)) {
                     continue;
                 }
-                LinearLayout row = new LinearLayout(this);
-                row.setOrientation(LinearLayout.HORIZONTAL);
-                row.setGravity(Gravity.CENTER_VERTICAL);
-                row.setPadding(UiKit.dp(this, 4), UiKit.dp(this, 8), UiKit.dp(this, 6), UiKit.dp(this, 8));
+                LinearLayout row = hRow();
+                row.setPadding(UiKit.dp(this, 6), UiKit.dp(this, 8.5f), UiKit.dp(this, 6), UiKit.dp(this, 8.5f));
 
                 ImageView iv = new ImageView(this);
                 iv.setImageDrawable(ri.loadIcon(pm));
-                int isz = UiKit.dp(this, 32);
+                iv.setOutlineProvider(new ViewOutlineProvider() {
+                    @Override public void getOutline(View view, Outline outline) {
+                        outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), UiKit.dpf(MainActivity.this, 10));
+                    }
+                });
+                iv.setClipToOutline(true);
+                int isz = UiKit.dp(this, 34);
                 LinearLayout.LayoutParams iLp = new LinearLayout.LayoutParams(isz, isz);
                 iLp.rightMargin = UiKit.dp(this, 12);
                 row.addView(iv, iLp);
@@ -755,14 +914,8 @@ public final class MainActivity extends Activity {
                 row.addView(dot, dLp);
 
                 row.setOnClickListener(v -> {
-                    boolean now;
-                    if (selected.contains(pkg)) {
-                        selected.remove(pkg);
-                        now = false;
-                    } else {
-                        selected.add(pkg);
-                        now = true;
-                    }
+                    boolean now = !selected.remove(pkg);
+                    if (now) selected.add(pkg);
                     styleCheckDot(dot, now);
                     countLabel.setText(selected.size() + " selected");
                 });
@@ -776,8 +929,7 @@ public final class MainActivity extends Activity {
             @Override public void afterTextChanged(Editable s) {}
         });
 
-        LinearLayout footer = new LinearLayout(this);
-        footer.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout footer = hRow();
         footer.setGravity(Gravity.END);
         footer.setPadding(0, UiKit.dp(this, 10), 0, UiKit.dp(this, 2));
 
@@ -785,9 +937,10 @@ public final class MainActivity extends Activity {
         cancel.setPadding(UiKit.dp(this, 16), UiKit.dp(this, 10), UiKit.dp(this, 16), UiKit.dp(this, 10));
         cancel.setOnClickListener(v -> dlg.dismiss());
 
-        TextView save = text("Save", 14f, 0xFF0A1417, TF_MEDIUM);
-        save.setBackground(UiKit.roundRect(UiKit.AURORA, UiKit.dpf(this, 16)));
+        TextView save = text("Save", 13.8f, UiKit.ACCENT_INK, TF_MEDIUM);
+        save.setBackground(UiKit.glassWhitePill(this, 16));
         save.setPadding(UiKit.dp(this, 20), UiKit.dp(this, 9), UiKit.dp(this, 20), UiKit.dp(this, 9));
+        UiKit.addPressFeedback(save);
         save.setOnClickListener(v -> {
             prefs.setFavorites(new ArrayList<>(selected));
             dlg.dismiss();
@@ -797,15 +950,19 @@ public final class MainActivity extends Activity {
         footer.addView(cancel);
         footer.addView(save);
         sheet.addView(footer);
+        showSheetDialog(dlg, sheet, 0.90f);
+    }
 
-        dlg.setContentView(sheet);
+    private void showSheetDialog(Dialog dlg, View content, float widthRatio) {
+        dlg.setContentView(content);
         Window w = dlg.getWindow();
         if (w != null) {
             w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
             WindowManager.LayoutParams wlp = w.getAttributes();
-            wlp.width = (int) (getResources().getDisplayMetrics().widthPixels * 0.90f);
-            wlp.dimAmount = 0.62f;
+            wlp.width = (int) (getResources().getDisplayMetrics().widthPixels * widthRatio);
+            wlp.dimAmount = 0.66f;
             w.setAttributes(wlp);
+            UiKit.applyDialogBlur(w, this, 18);
         }
         dlg.show();
     }
@@ -813,20 +970,21 @@ public final class MainActivity extends Activity {
     private void styleCheckDot(View dot, boolean checked) {
         float r = UiKit.dpf(this, 9);
         if (checked) {
-            dot.setBackground(UiKit.roundRectStroke(UiKit.AURORA, r, UiKit.dp(this, 4), 0xFF1C292A));
+            dot.setBackground(UiKit.roundRectStroke(UiKit.TEXT, r, UiKit.dp(this, 4), 0xFF232730));
         } else {
             dot.setBackground(UiKit.roundRectStroke(Color.TRANSPARENT, r, UiKit.dp(this, 1.5f), 0x3DFFFFFF));
         }
     }
 
     private void refreshStatus(boolean animateSwitch) {
+        if (masterSwitch == null) return;
         updateSegments();
 
         boolean on = EdgeOverlayService.isRunning();
         masterSwitch.setChecked(on, animateSwitch);
         fitSwitch.setChecked(prefs.isAutoFit(), animateSwitch);
-        masterSub.setText(on ? "Active" : "Off");
-        masterSub.setTextColor(on ? UiKit.AURORA : UiKit.TEXT_DIM);
+        masterSub.setText(on ? "On" : "Off");
+        masterSub.setTextColor(on ? UiKit.OK : UiKit.TEXT_DIM);
 
         boolean ovOk = Settings.canDrawOverlays(this);
         setDotColor(overlayDot, ovOk ? UiKit.OK : UiKit.WARN);
@@ -849,17 +1007,32 @@ public final class MainActivity extends Activity {
             shizukuAction.setText("");
         } else if (shAlive) {
             setDotColor(shizukuDot, UiKit.WARN);
-            shizukuSub.setText("Permission needed");
-            shizukuAction.setText("Allow");
+            shizukuSub.setText("Grant access");
+            shizukuAction.setText("Grant");
         } else {
             setDotColor(shizukuDot, UiKit.DANGER);
-            shizukuSub.setText("Not running");
+            shizukuSub.setText("Stopped");
             shizukuAction.setText("Open");
         }
 
         List<String> favs = prefs.getFavorites();
         favSub.setText(favs.size() == 1 ? "1 pinned" : favs.size() + " pinned");
         updateFavPreviewStack(favs);
+
+        // Sync top Dynamic Pill status
+        if (availableUpdate != null) {
+            islandMiniText.setText("v" + availableUpdate.version + " ready");
+            setDotColor(islandMiniDot, UiKit.TEXT);
+        } else {
+            islandMiniText.setText("Aurora Float");
+            int dot = on ? UiKit.OK : ((shAlive && shPerm && ovOk) ? UiKit.TEXT_MUTED : UiKit.WARN);
+            setDotColor(islandMiniDot, dot);
+        }
+        islandBigSub.setText((on ? "Active" : "Off") + " · " + favs.size() + " pinned");
+        islandPrimaryBtn.setText(on ? "Turn off" : "Turn on");
+        islandPrimaryBtn.setTextColor(on ? 0xFFFFB8B8 : UiKit.ACCENT_INK);
+        islandPrimaryBtn.setBackground(on ? UiKit.glassDangerPill(this, 15) : UiKit.glassWhitePill(this, 15));
+        islandSecondBtn.setText(availableUpdate != null ? "Update" : "Test window");
     }
 
     private void updateFavPreviewStack(List<String> favs) {
@@ -878,7 +1051,7 @@ public final class MainActivity extends Activity {
                 continue;
             }
             FrameLayout ring = new FrameLayout(this);
-            ring.setBackground(UiKit.roundRect(UiKit.SURFACE, sz * 0.5f));
+            ring.setBackground(UiKit.roundRectStroke(UiKit.SURFACE, sz * 0.5f, 1, 0x28FFFFFF));
             int pad = UiKit.dp(this, 1.5f);
             ring.setPadding(pad, pad, pad, pad);
             ImageView iv = new ImageView(this);
@@ -933,10 +1106,9 @@ public final class MainActivity extends Activity {
                 return;
             }
         } catch (Throwable ignored) {}
-        Intent i = new Intent(this, EdgeOverlayService.class)
+        startForegroundService(new Intent(this, EdgeOverlayService.class)
                 .setAction(EdgeOverlayService.ACTION_LAUNCH_PKG)
-                .putExtra(EdgeOverlayService.EXTRA_PKG, "com.android.settings");
-        startForegroundService(i);
+                .putExtra(EdgeOverlayService.EXTRA_PKG, "com.android.settings"));
     }
 
     private void requestShizuku() {
@@ -969,34 +1141,29 @@ public final class MainActivity extends Activity {
         startService(new Intent(this, EdgeOverlayService.class).setAction(action));
     }
 
-    // --- Compact layout primitives ---
-
     private TextView sectionHeader(String label) {
-        TextView tv = text(label, 11f, UiKit.TEXT_MUTED, TF_MEDIUM);
+        TextView tv = text(label, 10.8f, UiKit.TEXT_MUTED, TF_MEDIUM);
         tv.setLetterSpacing(0.09f);
-        tv.setPadding(UiKit.dp(this, 6), UiKit.dp(this, 20), 0, UiKit.dp(this, 7));
+        tv.setPadding(UiKit.dp(this, 6), UiKit.dp(this, 18), 0, UiKit.dp(this, 7));
         return tv;
     }
 
     private TextView footnote(String msg) {
-        TextView tv = text(msg, 11.5f, UiKit.TEXT_MUTED, TF_REG);
-        tv.setLineSpacing(UiKit.dpf(this, 2.5f), 1f);
+        TextView tv = text(msg, 11.6f, UiKit.TEXT_MUTED, TF_REG);
+        tv.setLineSpacing(UiKit.dpf(this, 2.2f), 1f);
         tv.setPadding(UiKit.dp(this, 6), UiKit.dp(this, 7), UiKit.dp(this, 6), 0);
         return tv;
     }
 
     private LinearLayout makeGroup() {
-        LinearLayout g = new LinearLayout(this);
-        g.setOrientation(LinearLayout.VERTICAL);
-        g.setBackground(UiKit.roundRectStroke(UiKit.SURFACE, UiKit.dpf(this, 18), UiKit.dp(this, 1), UiKit.HAIRLINE));
+        LinearLayout g = vStack();
+        g.setBackground(UiKit.glassCard(this, 22));
         return g;
     }
 
     private LinearLayout makeTapRow(Runnable onClick) {
-        LinearLayout r = new LinearLayout(this);
-        r.setOrientation(LinearLayout.HORIZONTAL);
-        r.setGravity(Gravity.CENTER_VERTICAL);
-        r.setPadding(UiKit.dp(this, 16), UiKit.dp(this, 13), UiKit.dp(this, 14), UiKit.dp(this, 13));
+        LinearLayout r = hRow();
+        r.setPadding(UiKit.dp(this, 16), UiKit.dp(this, 12.5f), UiKit.dp(this, 14), UiKit.dp(this, 12.5f));
         r.setClickable(true);
         r.setOnClickListener(v -> onClick.run());
         UiKit.addPressFeedback(r);
@@ -1004,26 +1171,21 @@ public final class MainActivity extends Activity {
     }
 
     private LinearLayout segRow(String title) {
-        LinearLayout r = new LinearLayout(this);
-        r.setOrientation(LinearLayout.HORIZONTAL);
-        r.setGravity(Gravity.CENTER_VERTICAL);
-        r.setPadding(UiKit.dp(this, 16), UiKit.dp(this, 11), UiKit.dp(this, 12), UiKit.dp(this, 11));
-        r.addView(text(title, 14.5f, UiKit.TEXT, TF_REG), weight1());
+        LinearLayout r = hRow();
+        r.setPadding(UiKit.dp(this, 16), UiKit.dp(this, 10.5f), UiKit.dp(this, 12), UiKit.dp(this, 10.5f));
+        r.addView(text(title, 14.3f, UiKit.TEXT, TF_REG), weight1());
         return r;
     }
 
     private interface IntSink { void accept(int value); }
 
     private LinearLayout sliderRow(String title, int min, int max, int current, String unit, IntSink sink) {
-        LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(UiKit.dp(this, 16), UiKit.dp(this, 11), UiKit.dp(this, 16), UiKit.dp(this, 9));
+        LinearLayout box = vStack();
+        box.setPadding(UiKit.dp(this, 16), UiKit.dp(this, 11), UiKit.dp(this, 16), UiKit.dp(this, 8));
 
-        LinearLayout top = new LinearLayout(this);
-        top.setOrientation(LinearLayout.HORIZONTAL);
-        top.setGravity(Gravity.CENTER_VERTICAL);
-        top.addView(text(title, 14f, UiKit.TEXT, TF_REG), weight1());
-        TextView readout = text(current + unit, 12.5f, UiKit.TEXT_DIM, TF_MEDIUM);
+        LinearLayout top = hRow();
+        top.addView(text(title, 14.2f, UiKit.TEXT, TF_REG), weight1());
+        TextView readout = text(current + unit, 12.4f, UiKit.TEXT_DIM, TF_MEDIUM);
         readout.setFontFeatureSettings("tnum");
         top.addView(readout);
         box.addView(top);
@@ -1050,16 +1212,15 @@ public final class MainActivity extends Activity {
     }
 
     private LinearLayout makeSegTrack() {
-        LinearLayout t = new LinearLayout(this);
-        t.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout t = hRow();
         int pad = UiKit.dp(this, 3);
         t.setPadding(pad, pad, pad, pad);
-        t.setBackground(UiKit.roundRect(UiKit.SURFACE_HIGH, UiKit.dpf(this, 11)));
+        t.setBackground(UiKit.roundRectStroke(0xFF0A0B0F, UiKit.dpf(this, 12), 1, 0x1AFFFFFF));
         return t;
     }
 
     private TextView makeSegOption(String label, Runnable onClick) {
-        TextView tv = text(label, 12.2f, UiKit.TEXT_DIM, TF_MEDIUM);
+        TextView tv = text(label, 12f, UiKit.TEXT_DIM, TF_MEDIUM);
         tv.setGravity(Gravity.CENTER);
         tv.setPadding(0, UiKit.dp(this, 6), 0, UiKit.dp(this, 6));
         tv.setOnClickListener(v -> onClick.run());
@@ -1068,14 +1229,12 @@ public final class MainActivity extends Activity {
 
     private void styleSeg(TextView tv, boolean active) {
         if (tv == null) return;
-        tv.setBackground(active
-                ? UiKit.roundRectStroke(UiKit.SEG_ACTIVE, UiKit.dpf(this, 8.5f), UiKit.dp(this, 0.8f), 0x20FFFFFF)
-                : null);
+        tv.setBackground(active ? UiKit.glassDroplet(this, 9) : null);
         tv.setTextColor(active ? UiKit.TEXT : UiKit.TEXT_DIM);
     }
 
-    private View leadingIcon(UiKit.Glyph g, int tint) {
-        UiKit.GlyphView gv = new UiKit.GlyphView(this, g, tint, 18f, false);
+    private View leadingIcon(UiKit.Glyph g) {
+        UiKit.GlyphView gv = new UiKit.GlyphView(this, g, 0xFFB5BCC8, 18.5f, false);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(UiKit.dp(this, 24), UiKit.dp(this, 24));
         lp.rightMargin = UiKit.dp(this, 13);
         gv.setLayoutParams(lp);
@@ -1083,7 +1242,7 @@ public final class MainActivity extends Activity {
     }
 
     private View chevron() {
-        UiKit.GlyphView gv = new UiKit.GlyphView(this, UiKit.Glyph.CHEVRON_RIGHT, UiKit.TEXT_MUTED, 15f, false);
+        UiKit.GlyphView gv = new UiKit.GlyphView(this, UiKit.Glyph.CHEVRON_RIGHT, UiKit.TEXT_MUTED, 14.5f, false);
         gv.setLayoutParams(new LinearLayout.LayoutParams(UiKit.dp(this, 18), UiKit.dp(this, 18)));
         return gv;
     }
@@ -1098,7 +1257,7 @@ public final class MainActivity extends Activity {
     }
 
     private void setDotColor(View d, int color) {
-        d.setBackground(UiKit.roundRect(color, UiKit.dpf(this, 3)));
+        d.setBackground(UiKit.roundRect(color, UiKit.dpf(this, 4)));
     }
 
     private View insetDivider() {
@@ -1118,6 +1277,13 @@ public final class MainActivity extends Activity {
         lp.rightMargin = UiKit.dp(this, 16);
         d.setLayoutParams(lp);
         return d;
+    }
+
+    private LinearLayout hRow() {
+        LinearLayout l = new LinearLayout(this);
+        l.setOrientation(LinearLayout.HORIZONTAL);
+        l.setGravity(Gravity.CENTER_VERTICAL);
+        return l;
     }
 
     private LinearLayout vStack() {

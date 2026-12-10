@@ -16,15 +16,16 @@ Once installed, the app checks GitHub Releases on launch and prompts when a newe
 
 ## What it does
 
-- Thin, draggable side handle that only lists the apps you pin
+- Thin, draggable frosted side handle with a spring-animated smoked liquid-glass drawer that only lists the apps you pin
+- Pure OLED black settings interface with translucent liquid-glass surfaces, optical monochrome glyphs, and a centered expanding status pill
 - Up to 3 floating windows open at the same time, with independent multi-touch input (`FLAG_SPLIT_TOUCH`) so switching between windows does not pause or reload them
 - Direct dragging on side edges, bottom bar, or lower corners to resize freely
 - Locked display density while resizing and direct surface scaling for minor aspect changes, keeping video playback from resetting on resize
-- Quick aspect presets (`9:16`, `9:19`, `16:9`) and per-window opacity controls under the top bar pill
+- Quick aspect presets (`9:16`, `9:19`, `16:9`) and per-window opacity controls in smoked glass popovers under the top bar pill
 - Offscreen minimize-to-bubble that leaves the underlying virtual display active so apps resume immediately without a black flash or video reload
 - Fullscreen handoff button, close button that removes the task and force-stops the app, and automatic window dismissal when an app is cleared from Android Recents
-- Choice between `SurfaceView` (zero-copy hardware overlay, default) and `TextureView`, plus configurable render scale (`60%`, `75%`, `100%`), frame cap (`30`, `60`, `Auto`), layout fitting, and base DPI
-- Plain Java with Android framework APIs and Shizuku — no Gradle wrapper bloat, APK is around 206 KB
+- Choice between `SurfaceView` (zero-copy hardware overlay, default) and `TextureView`, plus configurable render scale (`60%`, `75%`, `100%`), frame cap (`30`, `60`, `Max`), layout fitting, and base DPI
+- Plain Java with Android framework APIs and Shizuku — no Gradle wrapper bloat, APK is around 214 KB
 
 ## Requirements
 
@@ -39,7 +40,7 @@ Once installed, the app checks GitHub Releases on launch and prompts when a newe
 1. Install and start **Shizuku**.
 2. Download and install `AuroraFloat.apk` from [Releases](https://github.com/michinini/aurora-float/releases/latest).
 3. Open **Aurora Float**, approve the Shizuku request, and enable **Display over apps**. For better stability, set both **Aurora Float** and **Shizuku** to unrestricted battery in Android's app settings.
-4. Pick the apps you want under the sidebar list.
+4. Pick the apps you want under **Pinned apps**.
 5. Turn on **Edge handle**.
 
 After updating the app to a release that updates the background display service, toggle **Edge handle** off and back on once so Shizuku binds the new version.

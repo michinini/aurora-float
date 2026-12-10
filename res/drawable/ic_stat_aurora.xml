@@ -4,21 +4,13 @@
     android:height="24dp"
     android:viewportWidth="24"
     android:viewportHeight="24">
-    <!-- Monochrome status-bar glyph: layered floating window -->
     <path
-        android:fillColor="#00000000"
-        android:strokeColor="#FFFFFF"
-        android:strokeWidth="1.8"
-        android:strokeLineCap="round"
-        android:strokeLineJoin="round"
-        android:pathData="M5,14.5 V7 A2.5,2.5 0 0 1 7.5,4.5 H16.5 A2.5,2.5 0 0 1 19,7 V8" />
+        android:pathData="M10.46,6.17Q10.92,5.16 12.03,5.16L12.33,5.16Q13.44,5.16 13.07,6.20L8.85,17.96Q8.40,19.20 7.08,19.20L5.88,19.20Q4.56,19.20 5.10,18.00Z"
+        android:fillColor="#8CFFFFFF" />
     <path
-        android:fillColor="#00000000"
-        android:strokeColor="#FFFFFF"
-        android:strokeWidth="1.9"
-        android:strokeLineJoin="round"
-        android:pathData="M9.5,10 H18 A2.5,2.5 0 0 1 20.5,12.5 V17.5 A2.5,2.5 0 0 1 18,20 H9.5 A2.5,2.5 0 0 1 7,17.5 V12.5 A2.5,2.5 0 0 1 9.5,10 Z" />
+        android:pathData="M8.76,17.39Q8.76,15.96 10.19,15.96L12.01,15.96Q13.44,15.96 13.44,17.39L13.44,17.77Q13.44,19.20 12.01,19.20L10.19,19.20Q8.76,19.20 8.76,17.77Z"
+        android:fillColor="#C4FFFFFF" />
     <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M11.6,12.4 H15.9 A0.75,0.75 0 0 1 15.9,13.9 H11.6 A0.75,0.75 0 0 1 11.6,12.4 Z" />
+        android:pathData="M10.65,5.90Q10.20,4.56 11.62,4.56L12.70,4.56Q14.11,4.56 14.60,5.89L18.95,17.63Q19.44,18.96 18.02,18.96L16.49,18.96Q15.07,18.96 14.62,17.62Z"
+        android:fillColor="#FFFFFFFF" />
 </vector>
