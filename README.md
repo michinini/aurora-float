@@ -31,13 +31,14 @@ Once installed, the app checks GitHub Releases on launch and prompts when a newe
 - Android 11 (API 30) or newer
 - [Shizuku](https://shizuku.rikka.app/) running on the device (Wireless Debugging or USB ADB)
 - **Display over other apps** permission
+- **Unrestricted battery** for **both Aurora Float and Shizuku** (recommended so Android or OEM battery savers do not stop the sidebar handle or Shizuku bridge in the background)
 - **Install unknown apps** permission (optional, only used for in-app updates)
 
 ## Setup
 
 1. Install and start **Shizuku**.
 2. Download and install `AuroraFloat.apk` from [Releases](https://github.com/michinini/aurora-float/releases/latest).
-3. Open **Aurora Float**, approve the Shizuku request, and enable **Display over apps**.
+3. Open **Aurora Float**, approve the Shizuku request, and enable **Display over apps**. For better stability, set both **Aurora Float** and **Shizuku** to unrestricted battery in Android's app settings.
 4. Pick the apps you want under the sidebar list.
 5. Turn on **Edge handle**.
 
