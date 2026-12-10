@@ -1,0 +1,89 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Back translucent recessed pane -->
+    <path android:pathData="M34,28 H70 A8,8 0 0 1 78,36 V60 A8,8 0 0 1 70,68 H34 A8,8 0 0 1 26,60 V36 A8,8 0 0 1 34,28 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="26"
+                android:startY="28"
+                android:endX="78"
+                android:endY="68">
+                <item android:offset="0.0" android:color="#3DFFFFFF" />
+                <item android:offset="1.0" android:color="#168EECE0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#48E6FFF9"
+        android:strokeWidth="1.2"
+        android:pathData="M34,28.6 H70 A7.4,7.4 0 0 1 77.4,36 V60 A7.4,7.4 0 0 1 70,67.4 H34 A7.4,7.4 0 0 1 26.6,60 V36 A7.4,7.4 0 0 1 34,28.6 Z" />
+
+    <!-- Subtle drop shadow behind floating foreground window -->
+    <path
+        android:fillColor="#52040811"
+        android:pathData="M40,42 H76 A9,9 0 0 1 85,51 V75 A9,9 0 0 1 76,84 H40 A9,9 0 0 1 31,75 V51 A9,9 0 0 1 40,42 Z" />
+
+    <!-- Foreground floating frosted glass window -->
+    <path android:pathData="M38,39 H74 A9,9 0 0 1 83,48 V71 A9,9 0 0 1 74,80 H38 A9,9 0 0 1 29,71 V48 A9,9 0 0 1 38,39 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="29"
+                android:startY="39"
+                android:endX="83"
+                android:endY="80">
+                <item android:offset="0.0" android:color="#EB162336" />
+                <item android:offset="0.55" android:color="#E6101B2C" />
+                <item android:offset="1.0" android:color="#ED131C30" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Soft aurora sheen inside foreground pane -->
+    <path android:pathData="M29,63 C44,53 58,64 83,50 L83,71 A9,9 0 0 1 74,80 H38 A9,9 0 0 1 29,71 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="29"
+                android:startY="78"
+                android:endX="83"
+                android:endY="50">
+                <item android:offset="0.0" android:color="#4754F0C8" />
+                <item android:offset="0.6" android:color="#3050C8F2" />
+                <item android:offset="1.0" android:color="#3A8E7BFF" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Luminous gradient glass rim -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeWidth="1.75"
+        android:pathData="M38,39.9 H74 A8.1,8.1 0 0 1 82.1,48 V71 A8.1,8.1 0 0 1 74,79.1 H38 A8.1,8.1 0 0 1 29.9,71 V48 A8.1,8.1 0 0 1 38,39.9 Z">
+        <aapt:attr name="android:strokeColor">
+            <gradient
+                android:type="linear"
+                android:startX="30"
+                android:startY="40"
+                android:endX="82"
+                android:endY="80">
+                <item android:offset="0.0" android:color="#E68AF7E4" />
+                <item android:offset="0.52" android:color="#B370D4F7" />
+                <item android:offset="1.0" android:color="#CC9F92FF" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Minimal pill grab bar inside the floating pane -->
+    <path
+        android:fillColor="#EBF5FF"
+        android:pathData="M50,45.5 H62 A1.75,1.75 0 0 1 62,49 H50 A1.75,1.75 0 0 1 50,45.5 Z" />
+</vector>

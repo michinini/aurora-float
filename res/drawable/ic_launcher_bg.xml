@@ -1,0 +1,72 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Arctic night backdrop -->
+    <path android:pathData="M0,0 H108 V108 H0 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="14"
+                android:startY="4"
+                android:endX="94"
+                android:endY="108">
+                <item android:offset="0.0" android:color="#070B14" />
+                <item android:offset="0.52" android:color="#0C1728" />
+                <item android:offset="1.0" android:color="#101B2E" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Upper twilight violet aurora veil -->
+    <path android:pathData="M-8,38 C16,12 44,24 68,8 C84,-2 100,4 116,16 L116,58 C92,40 66,54 40,68 C18,80 4,72 -8,62 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="8"
+                android:startY="64"
+                android:endX="98"
+                android:endY="8">
+                <item android:offset="0.0" android:color="#005B6EF5" />
+                <item android:offset="0.38" android:color="#66836FFF" />
+                <item android:offset="0.78" android:color="#524CC9F0" />
+                <item android:offset="1.0" android:color="#004CC9F0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Primary luminous emerald-cyan aurora ribbon -->
+    <path android:pathData="M-10,74 C14,44 38,56 62,32 C80,14 96,18 118,30 L118,64 C94,54 78,66 56,82 C34,98 12,92 -10,88 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="4"
+                android:startY="82"
+                android:endX="102"
+                android:endY="24">
+                <item android:offset="0.0" android:color="#0038E8B5" />
+                <item android:offset="0.28" android:color="#AA45F0C5" />
+                <item android:offset="0.64" android:color="#994CD3F2" />
+                <item android:offset="1.0" android:color="#007E7BFF" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Soft lower radial mint glow -->
+    <path android:pathData="M0,48 H108 V108 H0 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="radial"
+                android:centerX="34"
+                android:centerY="84"
+                android:gradientRadius="56">
+                <item android:offset="0.0" android:color="#405CF2CE" />
+                <item android:offset="1.0" android:color="#000B0D11" />
+            </gradient>
+        </aapt:attr>
+    </path>
+</vector>
