@@ -1015,14 +1015,19 @@ public final class MainActivity extends Activity {
             if (shAlive) shPerm = Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED;
         } catch (Throwable ignored) {}
 
+        String bindErr = EdgeOverlayService.isRunning() ? EdgeOverlayService.getLastBindError() : null;
         if (EdgeOverlayService.isAgentConnected()) {
             setDotColor(shizukuDot, UiKit.OK);
             shizukuSub.setText("Connected");
             shizukuAction.setText("");
+        } else if (shAlive && shPerm && bindErr != null) {
+            setDotColor(shizukuDot, UiKit.WARN);
+            shizukuSub.setText(bindErr);
+            shizukuAction.setText("Retry");
         } else if (shAlive && shPerm) {
             setDotColor(shizukuDot, UiKit.OK);
-            shizukuSub.setText("Ready");
-            shizukuAction.setText("");
+            shizukuSub.setText(EdgeOverlayService.isRunning() ? "Connecting..." : "Ready");
+            shizukuAction.setText(EdgeOverlayService.isRunning() ? "Retry" : "");
         } else if (shAlive) {
             setDotColor(shizukuDot, UiKit.WARN);
             shizukuSub.setText("Grant access");

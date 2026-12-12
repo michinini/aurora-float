@@ -11,12 +11,15 @@ import android.content.Intent;
 import android.content.ServiceConnection;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
+import android.content.pm.ServiceInfo;
 import android.content.res.Configuration;
 import android.graphics.PixelFormat;
 import android.graphics.drawable.Drawable;
+import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
 import android.provider.Settings;
@@ -66,20 +69,49 @@ public final class EdgeOverlayService extends Service {
     private LinearLayout panelCard;
     private boolean panelOpen = false;
 
-    private AgentProtocol.Client agent;
-    private boolean bindingAgent = false;
-    private String pendingLaunchPkg = null;
+    private static final long BIND_TIMEOUT_MS = 6500L;
+    private static volatile String lastBindError = null;
+
+    private volatile AgentProtocol.Client agent;
+    private volatile boolean bindingAgent = false;
+    private volatile long bindStartedMs = 0L;
+    private volatile String pendingLaunchPkg = null;
+
+    private final Runnable bindTimeoutTask = this::onBindTimeout;
+
+    private void onBindTimeout() {
+        if (!bindingAgent || (agent != null && agent.isAlive())) return;
+        bindingAgent = false;
+        bindStartedMs = 0L;
+        lastBindError = "Service timed out · check Security settings";
+        try { Shizuku.unbindUserService(serviceArgs, userSvcConn, false); } catch (Throwable ignored) {}
+        String pending = pendingLaunchPkg;
+        pendingLaunchPkg = null;
+        sendStateBroadcast();
+        if (pending != null) {
+            Toast.makeText(
+                    EdgeOverlayService.this,
+                    "Shizuku service timed out. Enable USB debugging (Security settings) & restart Shizuku.",
+                    Toast.LENGTH_LONG
+            ).show();
+        }
+    }
 
     private Shizuku.UserServiceArgs serviceArgs;
     private final ServiceConnection userSvcConn = new ServiceConnection() {
         @Override
         public void onServiceConnected(ComponentName name, IBinder binder) {
+            main.removeCallbacks(bindTimeoutTask);
             bindingAgent = false;
+            bindStartedMs = 0L;
+            String pingRes = null;
             if (binder != null && binder.pingBinder()) {
                 AgentProtocol.Client c = new AgentProtocol.Client(binder);
-                if (AgentProtocol.PONG.equals(c.ping())) {
+                pingRes = c.ping();
+                if (AgentProtocol.PONG.equals(pingRes)) {
                     agent = c;
                     agentConnected = true;
+                    lastBindError = null;
                     main.post(() -> {
                         sendStateBroadcast();
                         if (pendingLaunchPkg != null) {
@@ -92,28 +124,43 @@ public final class EdgeOverlayService extends Service {
                 }
             }
             agentConnected = false;
-            main.post(EdgeOverlayService.this::sendStateBroadcast);
+            lastBindError = (pingRes != null && pingRes.startsWith("ERR:"))
+                    ? ("Service init failed (" + pingRes.substring(4) + ")")
+                    : "Service handshake failed · restart Shizuku";
+            try { Shizuku.unbindUserService(serviceArgs, userSvcConn, false); } catch (Throwable ignored) {}
+            final String errMsg = lastBindError;
+            main.post(() -> {
+                pendingLaunchPkg = null;
+                sendStateBroadcast();
+                Toast.makeText(EdgeOverlayService.this, errMsg, Toast.LENGTH_LONG).show();
+            });
         }
 
         @Override
         public void onServiceDisconnected(ComponentName name) {
+            main.removeCallbacks(bindTimeoutTask);
             bindingAgent = false;
+            bindStartedMs = 0L;
             agent = null;
             agentConnected = false;
             main.post(EdgeOverlayService.this::sendStateBroadcast);
         }
     };
 
-    private final Shizuku.OnBinderReceivedListener binderRx = this::ensureAgentBound;
+    private final Shizuku.OnBinderReceivedListener binderRx = () -> main.post(() -> ensureAgentBound(false));
     private final Shizuku.OnBinderDeadListener binderDead = () -> {
+        main.removeCallbacks(bindTimeoutTask);
         agent = null;
         agentConnected = false;
         bindingAgent = false;
+        bindStartedMs = 0L;
+        lastBindError = null;
         main.post(this::sendStateBroadcast);
     };
 
     public static boolean isRunning() { return running; }
     public static boolean isAgentConnected() { return agentConnected; }
+    public static String getLastBindError() { return lastBindError; }
 
     @Override
     public void onCreate() {
@@ -125,11 +172,16 @@ public final class EdgeOverlayService extends Service {
                 .daemon(false)
                 .processNameSuffix("display")
                 .debuggable(false)
-                .version(7);
+                .version(8);
 
         createNotificationChannel();
-        startForeground(NOTIF_ID, buildNotification());
+        if (Build.VERSION.SDK_INT >= 34) {
+            startForeground(NOTIF_ID, buildNotification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
+        } else {
+            startForeground(NOTIF_ID, buildNotification());
+        }
         running = true;
+        lastBindError = null;
         prefs.setEnabled(true);
 
         Shizuku.addBinderReceivedListenerSticky(binderRx);
@@ -137,7 +189,7 @@ public final class EdgeOverlayService extends Service {
         if (Settings.canDrawOverlays(this)) {
             attachHandle();
         }
-        ensureAgentBound();
+        ensureAgentBound(false);
         sendStateBroadcast();
     }
 
@@ -162,7 +214,7 @@ public final class EdgeOverlayService extends Service {
                 closePanel(false);
                 openPanel();
             }
-            ensureAgentBound();
+            ensureAgentBound(true);
         } else if (ACTION_OPEN_PANEL.equals(action)) {
             if (!panelOpen) openPanel();
         } else if (ACTION_CLOSE_ALL.equals(action)) {
@@ -172,7 +224,7 @@ public final class EdgeOverlayService extends Service {
             if (pkg != null) openFloatingApp(pkg);
         } else {
             if (handleRoot == null) attachHandle();
-            ensureAgentBound();
+            ensureAgentBound(false);
         }
         return START_STICKY;
     }
@@ -191,8 +243,12 @@ public final class EdgeOverlayService extends Service {
 
     @Override
     public void onDestroy() {
+        main.removeCallbacks(bindTimeoutTask);
         running = false;
         agentConnected = false;
+        bindingAgent = false;
+        bindStartedMs = 0L;
+        lastBindError = null;
         closePanel(false);
         closeAllWindows();
         detachHandle();
@@ -212,19 +268,37 @@ public final class EdgeOverlayService extends Service {
     @Override
     public IBinder onBind(Intent intent) { return null; }
 
-    private void ensureAgentBound() {
+    private void ensureAgentBound(boolean forceRetry) {
         if (agent != null && agent.isAlive()) {
             agentConnected = true;
+            lastBindError = null;
             return;
         }
-        if (bindingAgent) return;
+        long now = SystemClock.elapsedRealtime();
+        if (bindingAgent) {
+            if (!forceRetry && bindStartedMs > 0L && (now - bindStartedMs) < BIND_TIMEOUT_MS) {
+                return;
+            }
+            main.removeCallbacks(bindTimeoutTask);
+            bindingAgent = false;
+            try { Shizuku.unbindUserService(serviceArgs, userSvcConn, false); } catch (Throwable ignored) {}
+        }
         try {
             if (!Shizuku.pingBinder()) return;
             if (Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED) return;
             bindingAgent = true;
+            bindStartedMs = now;
+            lastBindError = null;
+            main.removeCallbacks(bindTimeoutTask);
+            main.postDelayed(bindTimeoutTask, BIND_TIMEOUT_MS);
             Shizuku.bindUserService(serviceArgs, userSvcConn);
+            sendStateBroadcast();
         } catch (Throwable t) {
+            main.removeCallbacks(bindTimeoutTask);
             bindingAgent = false;
+            bindStartedMs = 0L;
+            lastBindError = "Bind error: " + t.getClass().getSimpleName();
+            sendStateBroadcast();
         }
     }
 
@@ -360,7 +434,7 @@ public final class EdgeOverlayService extends Service {
     private void openPanel() {
         if (panelOpen) return;
         panelOpen = true;
-        ensureAgentBound();
+        ensureAgentBound(false);
         boolean right = prefs.isRightSide();
         int sh = getResources().getDisplayMetrics().heightPixels;
 
@@ -516,7 +590,7 @@ public final class EdgeOverlayService extends Service {
         }
         if (agent == null || !agent.isAlive()) {
             pendingLaunchPkg = pkg;
-            ensureAgentBound();
+            ensureAgentBound(false);
             try {
                 if (!Shizuku.pingBinder()) {
                     pendingLaunchPkg = null;

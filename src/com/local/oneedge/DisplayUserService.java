@@ -80,6 +80,7 @@ public final class DisplayUserService extends Binder {
     private Method imInject;
     private Method setDisplayIdMethod;
     private boolean initialized;
+    private String initError;
 
     public DisplayUserService() {
         ensureInit();
@@ -112,21 +113,35 @@ public final class DisplayUserService extends Binder {
 
             Class<?> dmGlobalCls = Class.forName("android.hardware.display.DisplayManagerGlobal");
             dmGlobal = dmGlobalCls.getMethod("getInstance").invoke(null);
+            Method fallbackCreate = null;
             for (Method m : dmGlobalCls.getDeclaredMethods()) {
                 if (m.getName().equals("createVirtualDisplay")) {
-                    if (dmgCreate == null || m.getParameterCount() > dmgCreate.getParameterCount()) {
+                    Class<?>[] pts = m.getParameterTypes();
+                    if (pts.length >= 3 && pts[2].getName().endsWith("VirtualDisplayConfig")) {
                         dmgCreate = m;
+                        break;
+                    }
+                    if (fallbackCreate == null || pts.length > fallbackCreate.getParameterCount()) {
+                        fallbackCreate = m;
                     }
                 }
             }
+            if (dmgCreate == null) dmgCreate = fallbackCreate;
             if (dmgCreate != null) dmgCreate.setAccessible(true);
 
-            Class<?> imGlobalCls = Class.forName("android.hardware.input.InputManagerGlobal");
+            Class<?> imGlobalCls;
+            try {
+                imGlobalCls = Class.forName("android.hardware.input.InputManagerGlobal");
+            } catch (ClassNotFoundException e) {
+                imGlobalCls = Class.forName("android.hardware.input.InputManager");
+            }
             imGlobal = imGlobalCls.getMethod("getInstance").invoke(null);
             imInject = imGlobalCls.getMethod("injectInputEvent", InputEvent.class, int.class);
             setDisplayIdMethod = InputEvent.class.getMethod("setDisplayId", int.class);
-            initialized = true;
+            initialized = (dmgCreate != null);
+            initError = initialized ? null : "no_createVirtualDisplay";
         } catch (Throwable t) {
+            initError = t.getClass().getSimpleName();
             t.printStackTrace();
         }
     }
@@ -146,8 +161,9 @@ public final class DisplayUserService extends Binder {
             switch (code) {
                 case AgentProtocol.TX_PING:
                     data.enforceInterface(AgentProtocol.DESCRIPTOR);
+                    ensureInit();
                     reply.writeNoException();
-                    reply.writeString(AgentProtocol.PONG);
+                    reply.writeString(initialized ? AgentProtocol.PONG : ("ERR:" + (initError != null ? initError : "init")));
                     return true;
 
                 case AgentProtocol.TX_CREATE_DISPLAY: {
