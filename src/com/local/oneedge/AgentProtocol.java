@@ -195,6 +195,16 @@ public final class AgentProtocol {
             }
         }
 
+        public void shutdownService() {
+            Parcel data = Parcel.obtain();
+            try {
+                remote.transact(TX_SHIZUKU_DESTROY, data, null, IBinder.FLAG_ONEWAY);
+            } catch (Throwable ignored) {
+            } finally {
+                data.recycle();
+            }
+        }
+
         /** Returns 1 if a live task is on displayId, 0 if confirmed empty, -1 if unavailable. */
         public int hasLiveTask(int displayId) {
             Parcel data = Parcel.obtain();

@@ -15,10 +15,12 @@ import android.content.pm.ServiceInfo;
 import android.content.res.Configuration;
 import android.graphics.PixelFormat;
 import android.graphics.drawable.Drawable;
+import android.os.Binder;
 import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
+import android.os.ParcelFileDescriptor;
 import android.os.SystemClock;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
@@ -36,9 +38,14 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
+import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.List;
+import moe.shizuku.server.IRemoteProcess;
+import moe.shizuku.server.IShizukuService;
 import rikka.shizuku.Shizuku;
 
 public final class EdgeOverlayService extends Service {
@@ -55,6 +62,8 @@ public final class EdgeOverlayService extends Service {
     private static final int NOTIF_ID = 4101;
     private static volatile boolean running = false;
     private static volatile boolean agentConnected = false;
+    private static volatile boolean usingDirectBridge = false;
+    private static volatile boolean directBindingFlag = false;
 
     private WindowManager wm;
     private Prefs prefs;
@@ -69,7 +78,8 @@ public final class EdgeOverlayService extends Service {
     private LinearLayout panelCard;
     private boolean panelOpen = false;
 
-    private static final long BIND_TIMEOUT_MS = 6500L;
+    private static final long BIND_TIMEOUT_MS = 3500L;
+    private static final long DIRECT_TIMEOUT_MS = 5500L;
     private static volatile String lastBindError = null;
 
     private volatile AgentProtocol.Client agent;
@@ -77,23 +87,59 @@ public final class EdgeOverlayService extends Service {
     private volatile long bindStartedMs = 0L;
     private volatile String pendingLaunchPkg = null;
 
+    private volatile boolean preferDirectBridge = false;
+    private volatile String directToken = null;
+    private volatile IBinder directHostToken = null;
+    private volatile IBinder directAgentBinder = null;
+    private volatile IRemoteProcess directProc = null;
+    private volatile String directStderr = null;
+    private final SecureRandom rng = new SecureRandom();
+
     private final Runnable bindTimeoutTask = this::onBindTimeout;
+    private final Runnable directTimeoutTask = this::onDirectTimeout;
+
+    private final IBinder.DeathRecipient directDeathRecipient = () -> main.post(() -> {
+        if (!usingDirectBridge) return;
+        main.removeCallbacks(directTimeoutTask);
+        directAgentBinder = null;
+        agent = null;
+        agentConnected = false;
+        usingDirectBridge = false;
+        bindingAgent = false;
+        directBindingFlag = false;
+        bindStartedMs = 0L;
+        stopDirectProcessQuiet();
+        sendStateBroadcast();
+    });
 
     private void onBindTimeout() {
-        if (!bindingAgent || (agent != null && agent.isAlive())) return;
-        bindingAgent = false;
-        bindStartedMs = 0L;
-        lastBindError = "Service timed out · check Security settings";
+        if (!bindingAgent || directBindingFlag || (agent != null && agent.isAlive())) return;
         try { Shizuku.unbindUserService(serviceArgs, userSvcConn, false); } catch (Throwable ignored) {}
+        startDirectBridge();
+    }
+
+    private void onDirectTimeout() {
+        if (!directBindingFlag || (agent != null && agent.isAlive())) return;
+        String err = formatDirectError(directStderr, "Direct bridge timed out · check Security settings");
+        failDirectBridge(err);
+    }
+
+    private void failDirectBridge(String reason) {
+        main.removeCallbacks(directTimeoutTask);
+        bindingAgent = false;
+        directBindingFlag = false;
+        bindStartedMs = 0L;
+        String tok = directToken;
+        directToken = null;
+        directHostToken = null;
+        AgentBridgeProvider.clear(tok);
+        stopDirectProcessQuiet();
+        lastBindError = reason;
         String pending = pendingLaunchPkg;
         pendingLaunchPkg = null;
         sendStateBroadcast();
         if (pending != null) {
-            Toast.makeText(
-                    EdgeOverlayService.this,
-                    "Shizuku service timed out. Enable USB debugging (Security settings) & restart Shizuku.",
-                    Toast.LENGTH_LONG
-            ).show();
+            Toast.makeText(EdgeOverlayService.this, reason, Toast.LENGTH_LONG).show();
         }
     }
 
@@ -102,7 +148,19 @@ public final class EdgeOverlayService extends Service {
         @Override
         public void onServiceConnected(ComponentName name, IBinder binder) {
             main.removeCallbacks(bindTimeoutTask);
+            if (agent != null && agent.isAlive() && usingDirectBridge) {
+                return;
+            }
+            main.removeCallbacks(directTimeoutTask);
+            if (directBindingFlag) {
+                String oldTok = directToken;
+                directToken = null;
+                directHostToken = null;
+                AgentBridgeProvider.clear(oldTok);
+                stopDirectProcessQuiet();
+            }
             bindingAgent = false;
+            directBindingFlag = false;
             bindStartedMs = 0L;
             String pingRes = null;
             if (binder != null && binder.pingBinder()) {
@@ -111,6 +169,7 @@ public final class EdgeOverlayService extends Service {
                 if (AgentProtocol.PONG.equals(pingRes)) {
                     agent = c;
                     agentConnected = true;
+                    usingDirectBridge = false;
                     lastBindError = null;
                     main.post(() -> {
                         sendStateBroadcast();
@@ -139,6 +198,7 @@ public final class EdgeOverlayService extends Service {
         @Override
         public void onServiceDisconnected(ComponentName name) {
             main.removeCallbacks(bindTimeoutTask);
+            if (usingDirectBridge) return;
             bindingAgent = false;
             bindStartedMs = 0L;
             agent = null;
@@ -150,8 +210,15 @@ public final class EdgeOverlayService extends Service {
     private final Shizuku.OnBinderReceivedListener binderRx = () -> main.post(() -> ensureAgentBound(false));
     private final Shizuku.OnBinderDeadListener binderDead = () -> {
         main.removeCallbacks(bindTimeoutTask);
+        main.removeCallbacks(directTimeoutTask);
+        unlinkDirectDeath();
+        AgentBridgeProvider.clear(null);
+        stopDirectProcessQuiet();
         agent = null;
         agentConnected = false;
+        usingDirectBridge = false;
+        directBindingFlag = false;
+        preferDirectBridge = false;
         bindingAgent = false;
         bindStartedMs = 0L;
         lastBindError = null;
@@ -160,6 +227,8 @@ public final class EdgeOverlayService extends Service {
 
     public static boolean isRunning() { return running; }
     public static boolean isAgentConnected() { return agentConnected; }
+    public static boolean isUsingDirectBridge() { return usingDirectBridge; }
+    public static boolean isDirectBinding() { return directBindingFlag; }
     public static String getLastBindError() { return lastBindError; }
 
     @Override
@@ -172,7 +241,7 @@ public final class EdgeOverlayService extends Service {
                 .daemon(false)
                 .processNameSuffix("display")
                 .debuggable(false)
-                .version(8);
+                .version(9);
 
         createNotificationChannel();
         if (Build.VERSION.SDK_INT >= 34) {
@@ -244,11 +313,16 @@ public final class EdgeOverlayService extends Service {
     @Override
     public void onDestroy() {
         main.removeCallbacks(bindTimeoutTask);
+        main.removeCallbacks(directTimeoutTask);
         running = false;
         agentConnected = false;
+        usingDirectBridge = false;
+        directBindingFlag = false;
         bindingAgent = false;
         bindStartedMs = 0L;
         lastBindError = null;
+        AgentBridgeProvider.clear(null);
+        unlinkDirectDeath();
         closePanel(false);
         closeAllWindows();
         detachHandle();
@@ -257,9 +331,13 @@ public final class EdgeOverlayService extends Service {
         try {
             if (agent != null && agent.isAlive()) {
                 agent.destroyAll(true);
+                agent.shutdownService();
             }
             Shizuku.unbindUserService(serviceArgs, userSvcConn, true);
         } catch (Throwable ignored) {}
+        stopDirectProcessQuiet();
+        directToken = null;
+        directHostToken = null;
         agent = null;
         sendStateBroadcast();
         super.onDestroy();
@@ -275,18 +353,30 @@ public final class EdgeOverlayService extends Service {
             return;
         }
         long now = SystemClock.elapsedRealtime();
+        long limit = directBindingFlag ? DIRECT_TIMEOUT_MS : BIND_TIMEOUT_MS;
         if (bindingAgent) {
-            if (!forceRetry && bindStartedMs > 0L && (now - bindStartedMs) < BIND_TIMEOUT_MS) {
+            if (!forceRetry && bindStartedMs > 0L && (now - bindStartedMs) < limit) {
                 return;
             }
             main.removeCallbacks(bindTimeoutTask);
+            main.removeCallbacks(directTimeoutTask);
             bindingAgent = false;
+            directBindingFlag = false;
+            String oldTok = directToken;
+            directToken = null;
+            AgentBridgeProvider.clear(oldTok);
+            stopDirectProcessQuiet();
             try { Shizuku.unbindUserService(serviceArgs, userSvcConn, false); } catch (Throwable ignored) {}
         }
         try {
             if (!Shizuku.pingBinder()) return;
             if (Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED) return;
+            if (preferDirectBridge) {
+                startDirectBridge();
+                return;
+            }
             bindingAgent = true;
+            directBindingFlag = false;
             bindStartedMs = now;
             lastBindError = null;
             main.removeCallbacks(bindTimeoutTask);
@@ -297,9 +387,202 @@ public final class EdgeOverlayService extends Service {
             main.removeCallbacks(bindTimeoutTask);
             bindingAgent = false;
             bindStartedMs = 0L;
-            lastBindError = "Bind error: " + t.getClass().getSimpleName();
-            sendStateBroadcast();
+            startDirectBridge();
         }
+    }
+
+    private void startDirectBridge() {
+        if (!running) return;
+        try {
+            if (!Shizuku.pingBinder() || Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED) {
+                bindingAgent = false;
+                directBindingFlag = false;
+                bindStartedMs = 0L;
+                sendStateBroadcast();
+                return;
+            }
+        } catch (Throwable ignored) {
+            return;
+        }
+        main.removeCallbacks(bindTimeoutTask);
+        main.removeCallbacks(directTimeoutTask);
+        stopDirectProcessQuiet();
+        unlinkDirectDeath();
+
+        final String token = nextToken();
+        final IBinder hostToken = new Binder();
+        directToken = token;
+        directHostToken = hostToken;
+        directStderr = null;
+        bindingAgent = true;
+        directBindingFlag = true;
+        bindStartedMs = SystemClock.elapsedRealtime();
+        lastBindError = null;
+
+        AgentBridgeProvider.expect(token, hostToken, this::onDirectBridgeAttached);
+        main.postDelayed(directTimeoutTask, DIRECT_TIMEOUT_MS);
+        sendStateBroadcast();
+
+        final String apkPath = getApplicationInfo().sourceDir;
+        final String bridgeAuth = getPackageName() + ".bridge";
+        final int userId = android.os.Process.myUid() / 100000;
+
+        Thread t = new Thread(() -> launchDirectProcess(token, apkPath, bridgeAuth, userId), "aurora-direct-bridge");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    private void launchDirectProcess(String token, String apkPath, String bridgeAuth, int userId) {
+        try {
+            IBinder shBinder = Shizuku.getBinder();
+            if (shBinder == null || !shBinder.pingBinder()) {
+                main.post(() -> {
+                    if (token.equals(directToken)) failDirectBridge("Shizuku binder lost");
+                });
+                return;
+            }
+            IShizukuService shSvc = IShizukuService.Stub.asInterface(shBinder);
+            String script = "unset LD_PRELOAD LD_LIBRARY_PATH; "
+                    + "export CLASSPATH=" + shellQuote(apkPath) + "; "
+                    + "exec /system/bin/app_process /system/bin " + DisplayUserService.class.getName()
+                    + " " + shellQuote(bridgeAuth)
+                    + " " + shellQuote(token)
+                    + " " + userId;
+            IRemoteProcess proc = shSvc.newProcess(new String[]{"/system/bin/sh", "-c", script}, null, null);
+            if (proc == null) {
+                main.post(() -> {
+                    if (token.equals(directToken)) failDirectBridge("Direct spawn returned null");
+                });
+                return;
+            }
+            if (!running || !token.equals(directToken)) {
+                try { proc.destroy(); } catch (Throwable ignored) {}
+                return;
+            }
+            directProc = proc;
+
+            drainStreamAsync(proc.getInputStream(), false);
+            Thread errReader = drainStreamAsync(proc.getErrorStream(), true);
+
+            int exitCode = proc.waitFor();
+            if (errReader != null) {
+                try { errReader.join(250); } catch (Throwable ignored) {}
+            }
+            main.post(() -> {
+                if (directBindingFlag && token.equals(directToken)) {
+                    String err = formatDirectError(directStderr, "Direct bridge exited (" + exitCode + ")");
+                    failDirectBridge(err);
+                }
+            });
+        } catch (Throwable ex) {
+            final String msg = "Direct error: " + ex.getClass().getSimpleName();
+            main.post(() -> {
+                if (directBindingFlag && token.equals(directToken)) {
+                    failDirectBridge(msg);
+                }
+            });
+        }
+    }
+
+    private void onDirectBridgeAttached(String token, IBinder binder) {
+        if (!running || !token.equals(directToken)) return;
+        main.removeCallbacks(directTimeoutTask);
+        String pingRes = null;
+        if (binder != null && binder.pingBinder()) {
+            AgentProtocol.Client c = new AgentProtocol.Client(binder);
+            pingRes = c.ping();
+            if (AgentProtocol.PONG.equals(pingRes)) {
+                try {
+                    binder.linkToDeath(directDeathRecipient, 0);
+                    directAgentBinder = binder;
+                } catch (Throwable ignored) {}
+                agent = c;
+                agentConnected = true;
+                usingDirectBridge = true;
+                preferDirectBridge = true;
+                bindingAgent = false;
+                directBindingFlag = false;
+                bindStartedMs = 0L;
+                lastBindError = null;
+                main.post(() -> {
+                    sendStateBroadcast();
+                    if (pendingLaunchPkg != null) {
+                        String p = pendingLaunchPkg;
+                        pendingLaunchPkg = null;
+                        openFloatingApp(p);
+                    }
+                });
+                return;
+            }
+        }
+        final String err = (pingRes != null && pingRes.startsWith("ERR:"))
+                ? ("Direct init failed (" + pingRes.substring(4) + ")")
+                : "Direct handshake failed";
+        main.post(() -> failDirectBridge(err));
+    }
+
+    private Thread drainStreamAsync(ParcelFileDescriptor pfd, boolean captureErr) {
+        if (pfd == null) return null;
+        Thread th = new Thread(() -> {
+            try (ParcelFileDescriptor auto = pfd;
+                 BufferedReader br = new BufferedReader(new InputStreamReader(new ParcelFileDescriptor.AutoCloseInputStream(auto)))) {
+                String line;
+                while ((line = br.readLine()) != null) {
+                    if (!captureErr) continue;
+                    String trimmed = line.trim();
+                    if (trimmed.isEmpty()) continue;
+                    if (trimmed.startsWith("ERR:")) {
+                        directStderr = trimmed.substring(4);
+                    } else if (directStderr == null
+                            && !trimmed.startsWith("WARNING")
+                            && !trimmed.startsWith("NOTE:")
+                            && !trimmed.startsWith("at ")) {
+                        directStderr = trimmed;
+                    }
+                }
+            } catch (Throwable ignored) {}
+        }, captureErr ? "aurora-direct-err" : "aurora-direct-out");
+        th.setDaemon(true);
+        th.start();
+        return th;
+    }
+
+    private void stopDirectProcessQuiet() {
+        IRemoteProcess p = directProc;
+        directProc = null;
+        if (p != null) {
+            try { p.destroy(); } catch (Throwable ignored) {}
+        }
+    }
+
+    private void unlinkDirectDeath() {
+        IBinder b = directAgentBinder;
+        directAgentBinder = null;
+        if (b != null) {
+            try { b.unlinkToDeath(directDeathRecipient, 0); } catch (Throwable ignored) {}
+        }
+    }
+
+    private String nextToken() {
+        byte[] buf = new byte[16];
+        rng.nextBytes(buf);
+        StringBuilder sb = new StringBuilder(32);
+        for (byte b : buf) {
+            sb.append(Character.forDigit((b >>> 4) & 0xF, 16));
+            sb.append(Character.forDigit(b & 0xF, 16));
+        }
+        return sb.toString();
+    }
+
+    private static String shellQuote(String s) {
+        return "'" + s.replace("'", "'\\''") + "'";
+    }
+
+    private static String formatDirectError(String captured, String fallback) {
+        if (captured == null || captured.trim().isEmpty()) return fallback;
+        String clean = captured.trim().replaceAll("\\s+", " ");
+        if (clean.length() > 72) clean = clean.substring(0, 72) + "...";
+        return "Direct: " + clean;
     }
 
     private void attachHandle() {

@@ -7,6 +7,8 @@ import android.hardware.display.VirtualDisplay;
 import android.media.Image;
 import android.media.ImageReader;
 import android.os.Binder;
+import android.os.Build;
+import android.os.Bundle;
 import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.IBinder;
@@ -104,7 +106,11 @@ public final class DisplayUserService extends Binder {
                     at = atCls.getDeclaredMethod("systemMain").invoke(null);
                 }
                 Context sysCtx = (Context) atCls.getDeclaredMethod("getSystemContext").invoke(at);
-                shellCtx = sysCtx.createPackageContext("com.android.shell", 0);
+                try {
+                    shellCtx = sysCtx.createPackageContext("com.android.shell", 0);
+                } catch (Throwable ignored) {
+                    shellCtx = sysCtx;
+                }
             } else {
                 try {
                     shellCtx = shellCtx.createPackageContext("com.android.shell", 0);
@@ -692,5 +698,114 @@ public final class DisplayUserService extends Binder {
 
     private static int evenClamp(int v, int lo, int hi) {
         return Math.max(lo, Math.min(hi, v)) & ~1;
+    }
+
+    /**
+     * Direct app_process entrypoint used as an automatic fallback when
+     * Shizuku.bindUserService fails (e.g. Shizuku 13.5 on Android 16 BP2A).
+     * Usage: DisplayUserService <bridgeAuthority> <token> [userId]
+     */
+    public static void main(String[] args) {
+        if (args == null || args.length < 2) {
+            System.err.println("ERR:bad_args");
+            System.exit(2);
+            return;
+        }
+        String authority = args[0];
+        String token = args[1];
+        int userId = 0;
+        if (args.length >= 3) {
+            try { userId = Integer.parseInt(args[2]); } catch (Throwable ignored) {}
+        }
+        try {
+            if (Looper.getMainLooper() == null) {
+                Looper.prepareMainLooper();
+            }
+            DisplayUserService svc = new DisplayUserService();
+            IBinder hostBinder = attachToHost(authority, token, userId, svc);
+            if (hostBinder == null) {
+                System.err.println("ERR:bridge_rejected");
+                System.exit(3);
+                return;
+            }
+            try {
+                hostBinder.linkToDeath(() -> {
+                    try { svc.destroyAll(true); } catch (Throwable ignored) {}
+                    SystemClock.sleep(150);
+                    System.exit(0);
+                }, 0);
+            } catch (Throwable dead) {
+                try { svc.destroyAll(true); } catch (Throwable ignored) {}
+                System.exit(0);
+                return;
+            }
+            Looper.loop();
+        } catch (Throwable t) {
+            Throwable root = t.getCause() != null ? t.getCause() : t;
+            String msg = root.getMessage();
+            System.err.println("ERR:" + root.getClass().getSimpleName()
+                    + (msg != null && !msg.isEmpty() ? (":" + msg) : ""));
+            t.printStackTrace(System.err);
+            System.exit(4);
+        }
+    }
+
+    private static IBinder attachToHost(String authority, String token, int userId, IBinder serviceBinder) throws Exception {
+        Class<?> amCls = Class.forName("android.app.ActivityManager");
+        Object iam = amCls.getMethod("getService").invoke(null);
+        if (iam == null) throw new IllegalStateException("no_iam");
+        IBinder callerToken = new Binder();
+        Object holder = iam.getClass()
+                .getMethod("getContentProviderExternal", String.class, int.class, IBinder.class, String.class)
+                .invoke(iam, authority, userId, callerToken, "aurora_bridge");
+        if (holder == null) throw new IllegalStateException("no_provider_holder");
+        try {
+            Object icp = holder.getClass().getField("provider").get(holder);
+            if (icp == null) throw new IllegalStateException("null_provider");
+            Bundle extras = new Bundle();
+            extras.putBinder("binder", serviceBinder);
+            Bundle reply = invokeProviderCall(icp, authority, "attach", token, extras);
+            return reply != null ? reply.getBinder("host") : null;
+        } finally {
+            try {
+                iam.getClass()
+                        .getMethod("removeContentProviderExternalAsUser", String.class, IBinder.class, int.class)
+                        .invoke(iam, authority, callerToken, userId);
+            } catch (Throwable ignored) {
+                try {
+                    iam.getClass()
+                            .getMethod("removeContentProviderExternal", String.class, IBinder.class)
+                            .invoke(iam, authority, callerToken);
+                } catch (Throwable ignored2) {}
+            }
+        }
+    }
+
+    private static Bundle invokeProviderCall(Object icp, String authority, String method, String arg, Bundle extras) throws Exception {
+        int myUid = android.os.Process.myUid();
+        String pkg = (myUid == 2000) ? "com.android.shell" : null;
+        if (Build.VERSION.SDK_INT >= 31) {
+            try {
+                Object attr = buildAttributionSource(myUid, pkg);
+                Method m = icp.getClass().getMethod("call",
+                        Class.forName("android.content.AttributionSource"),
+                        String.class, String.class, String.class, Bundle.class);
+                return (Bundle) m.invoke(icp, attr, authority, method, arg, extras);
+            } catch (NoSuchMethodException ignored) {}
+        }
+        try {
+            Method m = icp.getClass().getMethod("call",
+                    String.class, String.class, String.class, String.class, String.class, Bundle.class);
+            return (Bundle) m.invoke(icp, pkg != null ? pkg : "android", null, authority, method, arg, extras);
+        } catch (NoSuchMethodException ignored) {}
+        Method m = icp.getClass().getMethod("call",
+                String.class, String.class, String.class, String.class, Bundle.class);
+        return (Bundle) m.invoke(icp, pkg != null ? pkg : "android", authority, method, arg, extras);
+    }
+
+    private static Object buildAttributionSource(int uid, String pkg) {
+        android.content.AttributionSource.Builder b = new android.content.AttributionSource.Builder(uid);
+        if (pkg != null) b.setPackageName(pkg);
+        return b.build();
     }
 }

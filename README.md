@@ -76,6 +76,7 @@ Keep reusing the same keystore for public releases; otherwise Android will rejec
 ## Notes
 
 - Built and tested primarily on a Redmi 14C (MediaTek MT6769, HyperOS 3 / Android 16). Behavior can vary on ROMs that restrict secondary virtual displays.
+- On Xiaomi / HyperOS devices, also enable **USB debugging (Security settings)** in Developer options and allow **Autostart** + **Unrestricted** battery for both Shizuku and Aurora Float. If an older Shizuku build (such as `13.5` on Android 16) fails to bind `UserService`, Aurora Float automatically falls back to a direct Shizuku `app_process` bridge.
 - Because Shizuku runs without root, Android stops it on reboot until you start it again.
 - Keeping a minimized window live avoids reload flashes and lets video resume immediately, which also means playing media keeps running until you pause or close it.
 - If two floating video apps play audio at the same time and one pauses the other, that is standard Android audio focus behavior controlled by those apps.

@@ -270,6 +270,8 @@ public final class MainActivity extends Activity {
         shizukuDot = statusDot();
         shLine.addView(shizukuDot);
         shizukuSub = text("Checking", 12f, UiKit.TEXT_DIM, TF_REG);
+        shizukuSub.setMaxLines(2);
+        shizukuSub.setEllipsize(TextUtils.TruncateAt.END);
         shLine.addView(shizukuSub);
         shCol.addView(shLine);
         shRow.addView(shCol, weight1());
@@ -1018,7 +1020,7 @@ public final class MainActivity extends Activity {
         String bindErr = EdgeOverlayService.isRunning() ? EdgeOverlayService.getLastBindError() : null;
         if (EdgeOverlayService.isAgentConnected()) {
             setDotColor(shizukuDot, UiKit.OK);
-            shizukuSub.setText("Connected");
+            shizukuSub.setText(EdgeOverlayService.isUsingDirectBridge() ? "Connected · Direct" : "Connected");
             shizukuAction.setText("");
         } else if (shAlive && shPerm && bindErr != null) {
             setDotColor(shizukuDot, UiKit.WARN);
@@ -1026,7 +1028,11 @@ public final class MainActivity extends Activity {
             shizukuAction.setText("Retry");
         } else if (shAlive && shPerm) {
             setDotColor(shizukuDot, UiKit.OK);
-            shizukuSub.setText(EdgeOverlayService.isRunning() ? "Connecting..." : "Ready");
+            if (!EdgeOverlayService.isRunning()) {
+                shizukuSub.setText("Ready");
+            } else {
+                shizukuSub.setText(EdgeOverlayService.isDirectBinding() ? "Connecting (direct)..." : "Connecting...");
+            }
             shizukuAction.setText(EdgeOverlayService.isRunning() ? "Retry" : "");
         } else if (shAlive) {
             setDotColor(shizukuDot, UiKit.WARN);
